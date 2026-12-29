@@ -1,0 +1,160 @@
+/* The host provides these variables to match its own look. The fallbacks cover hosts that do not. */
+:root {
+  --text: var(--color-text-primary, light-dark(#1c1c1a, #f1f0ec));
+  --muted: var(--color-text-secondary, light-dark(#5c5b56, #b4b2aa));
+  --surface: var(--color-background-secondary, light-dark(#f5f4f0, #2b2a27));
+  --line: var(--color-border-primary, light-dark(#d3d1c9, #4b4943));
+  --approved: var(--color-text-success, light-dark(#1f6b35, #8fd19e));
+  --failed: var(--color-text-danger, light-dark(#a52a21, #f3a79f));
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 16px;
+  color: var(--text);
+  font: 14px / 1.5 var(--font-sans, system-ui, sans-serif);
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+h1 {
+  margin-bottom: 16px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+section + section {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+article {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 12px;
+  background: var(--surface);
+  border-radius: var(--border-radius-md, 8px);
+}
+
+li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: start;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ticket {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+}
+
+.ticket > span {
+  display: grid;
+}
+
+.skipped .ticket > span {
+  opacity: 0.6;
+}
+
+input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+}
+
+@media (max-width: 520px) {
+  li {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .ticket {
+    grid-column: 1 / -1;
+  }
+}
+
+.decision {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+button,
+select {
+  min-height: 36px;
+  padding: 0 12px;
+  color: var(--text);
+  font: inherit;
+  background: light-dark(#fff, #1f1e1c);
+  border: 1px solid var(--line);
+  border-radius: var(--border-radius-md, 8px);
+}
+
+button {
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button.primary {
+  color: light-dark(#fff, #1c1c1a);
+  background: light-dark(#1c1c1a, #f1f0ec);
+  border-color: transparent;
+}
+
+button:disabled,
+select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ring-primary, light-dark(#2f6fd0, #8ab4f8));
+  outline-offset: 2px;
+}
+
+.approved {
+  color: var(--approved);
+}
+
+.rejected {
+  color: var(--muted);
+}
+
+.failed {
+  color: var(--failed);
+}

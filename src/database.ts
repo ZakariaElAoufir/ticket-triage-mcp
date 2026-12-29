@@ -1,0 +1,133 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import * as z from "zod/v4";
+import { CATEGORIES, PRIORITIES, STATUSES } from "./vocabulary.js";
+
+export const ACTIONS = ["classified", "merged", "unmerged"] as const;
+
+const DEFAULT_PATH = fileURLToPath(new URL("../tickets.db", import.meta.url));
+const SAMPLE_TICKETS = new URL("../data/tickets.json", import.meta.url);
+const SCHEMA_VERSION = 2;
+const HOUR_MS = 3_600_000;
+
+const sampleTicketsSchema = z.array(
+  z.strictObject({
+    id: z.int().positive(),
+    title: z.string().min(1),
+    description: z.string().min(1),
+    requester: z.string().min(1),
+    hoursAgo: z.number().nonnegative(),
+    category: z.enum(CATEGORIES).optional(),
+    priority: z.enum(PRIORITIES).optional(),
+  }),
+);
+
+const sqlList = (values: readonly string[]) => values.map((value) => `'${value}'`).join(", ");
+
+const TICKETS_TABLE = `
+  CREATE TABLE tickets (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    requester TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN (${sqlList(STATUSES)})),
+    category TEXT CHECK (category IN (${sqlList(CATEGORIES)})),
+    priority TEXT CHECK (priority IN (${sqlList(PRIORITIES)})),
+    duplicate_of INTEGER REFERENCES tickets (id),
+    -- A merged ticket always points to its original, and only a merged ticket does.
+    CHECK ((status = 'merged') = (duplicate_of IS NOT NULL)),
+    CHECK (duplicate_of <> id),
+    CHECK (status <> 'triaged' OR (category IS NOT NULL AND priority IS NOT NULL))
+  ) STRICT;
+`;
+
+const HISTORY_TABLE = `
+  CREATE TABLE history (
+    id INTEGER PRIMARY KEY,
+    ticket_id INTEGER NOT NULL REFERENCES tickets (id),
+    action TEXT NOT NULL CHECK (action IN (${sqlList(ACTIONS)})),
+    detail TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX history_by_ticket ON history (ticket_id);
+`;
+
+/** Runs `work` atomically, holding the write lock so two running servers cannot interleave. */
+export function transaction(db: DatabaseSync, work: () => void): void {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    work();
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function schemaVersion(db: DatabaseSync): number {
+  return Number(db.prepare("PRAGMA user_version").get()?.user_version);
+}
+
+function createAndSeed(db: DatabaseSync): void {
+  const tickets = sampleTicketsSchema.parse(JSON.parse(readFileSync(SAMPLE_TICKETS, "utf8")));
+  // Dates are relative to now, so "this week" always means something in a demo.
+  const now = Date.now();
+
+  db.exec(TICKETS_TABLE);
+  db.exec(HISTORY_TABLE);
+  const insert = db.prepare(`
+    INSERT INTO tickets (id, title, description, requester, created_at, status, category, priority)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const ticket of tickets) {
+    insert.run(
+      ticket.id,
+      ticket.title,
+      ticket.description,
+      ticket.requester,
+      new Date(now - ticket.hoursAgo * HOUR_MS).toISOString(),
+      ticket.category ? "triaged" : "new",
+      ticket.category ?? null,
+      ticket.priority ?? null,
+    );
+  }
+  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+}
+
+/** Creates the database, or upgrades one made by an earlier version without losing its data. */
+function prepareSchema(db: DatabaseSync): void {
+  const version = schemaVersion(db);
+  if (version === 0) createAndSeed(db);
+  if (version === 1) {
+    db.exec(HISTORY_TABLE);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  }
+}
+
+/** Opens the ticket database, filling it with the sample tickets the first time. */
+export function openDatabase(path = process.env.TICKET_DB_PATH || DEFAULT_PATH): DatabaseSync {
+  const db = new DatabaseSync(path, { timeout: 5000 });
+  try {
+    if (schemaVersion(db) < SCHEMA_VERSION) {
+      // The version is read again under the lock: another server may have just done the work.
+      transaction(db, () => prepareSchema(db));
+    }
+    if (schemaVersion(db) !== SCHEMA_VERSION) {
+      throw new Error(`Unsupported ticket database version in ${path}`);
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+/** Discards every change and restores the sample tickets. */
+export function resetDatabase(db: DatabaseSync): void {
+  transaction(db, () => {
+    db.exec("DROP TABLE history; DROP TABLE tickets;");
+    createAndSeed(db);
+  });
+}

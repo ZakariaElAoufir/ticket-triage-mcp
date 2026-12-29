@@ -1,0 +1,52 @@
+{
+  "name": "ticket-triage-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that lets any compatible AI assistant triage support tickets and spot duplicates, with human approval.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "bin": {
+    "ticket-triage-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "data"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && vite build ui --logLevel warn",
+    "start": "node dist/index.js",
+    "db:reset": "npm run build && node dist/reset.js",
+    "score": "node --disable-warning=ExperimentalWarning dist/eval/run.js",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "npm run build && vitest run",
+    "check": "npm run lint && npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZakariaElAoufir/ticket-triage-mcp.git"
+  }
+}

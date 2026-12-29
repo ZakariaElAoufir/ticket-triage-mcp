@@ -1,0 +1,110 @@
+# ticket-triage-mcp
+
+An [MCP](https://modelcontextprotocol.io) server that will let any compatible AI assistant triage
+support tickets and spot duplicates, with a human approving every merge.
+
+> **Status: early development.** An assistant can read the sample tickets and propose
+> changes, which you approve in the chat.
+
+## Roadmap
+
+- [x] Project foundation: server, tests, CI
+- [x] Sample tickets with known hidden duplicates
+- [x] Read tools: list, read and search tickets
+- [x] Action tools: classify and merge, with a history
+- [x] Review UI inside the chat (MCP App)
+- [ ] Measured duplicate detection score and demo
+- [ ] GitHub Issues as a ticket source
+
+## Run it
+
+Requires Node.js 22.13 or later.
+
+```sh
+git clone https://github.com/ZakariaElAoufir/ticket-triage-mcp.git
+cd ticket-triage-mcp
+npm install
+npm run build
+```
+
+Then add the server to your MCP client's configuration, using the absolute path to this folder:
+
+```json
+{
+  "mcpServers": {
+    "ticket-triage": {
+      "command": "node",
+      "args": ["/absolute/path/to/ticket-triage-mcp/dist/index.js"]
+    }
+  }
+}
+```
+
+Restart the client, then ask your assistant to "show me the network tickets".
+
+## Nothing changes without your approval
+
+The assistant can read tickets freely, but it can only **propose** changes. You decide:
+
+| Your client supports         | How you approve                                                    |
+| ---------------------------- | ------------------------------------------------------------------ |
+| MCP Apps                     | In a review panel inside the chat, where you can correct proposals |
+| Forms only (MCP elicitation) | In a form shown by the client                                      |
+| Neither                      | You cannot: tickets are read-only                                  |
+
+Classifications are approved as one list, merges one pair at a time. Every change is recorded in the
+ticket's history, and a merge can be undone.
+
+| Tool                     | What it does                                                 |
+| ------------------------ | ------------------------------------------------------------ |
+| `list_tickets`           | List tickets, filtered by status, category, priority or date |
+| `get_ticket`             | Read one ticket in full, with its history                    |
+| `search_tickets`         | Find tickets containing given words                          |
+| `propose_classification` | Propose categories and priorities                            |
+| `propose_merges`         | Propose merging duplicates into their originals              |
+| `propose_unmerge`        | Propose undoing a merge                                      |
+
+A seventh tool, `resolve_proposal`, applies your decision. It is reserved for the review panel and
+needs a single-use token that the assistant never receives.
+
+**What this relies on:** the client must keep that token away from the assistant and pass on your real
+answers, as the MCP specification requires. An assistant with direct access to your files could also
+edit the database without going through this server.
+
+## Sample data
+
+[data/tickets.json](data/tickets.json) holds 100 fictional IT support tickets, written with AI
+assistance. They include typos and vague messages, plus:
+
+- **15 duplicate pairs**: the same problem described in different words
+- **8 lookalike pairs**: similar wording, but different problems
+
+The expected answers are in [eval/answer-key.json](eval/answer-key.json). The server never reads
+that file, so the assistant cannot get the answers through it. An assistant that can also browse
+this folder could, so measure in a client without file access.
+
+Tickets are stored in a local SQLite file, `tickets.db`, at the root of the project. Set
+`TICKET_DB_PATH` to store it elsewhere, and run `npm run db:reset` to discard all changes and
+restore the sample tickets.
+
+## Measure duplicate detection
+
+1. Run `npm run db:reset`.
+2. In a client without access to this folder, ask: "Read all the tickets with their descriptions, find
+   every pair of duplicates, and propose merging them."
+3. Approve every proposal without judging it: the goal is to measure the assistant, not you.
+4. Run `npm run score`. It compares the merged pairs with the answer key.
+
+## Develop
+
+| Command          | What it does                                |
+| ---------------- | ------------------------------------------- |
+| `npm run check`  | Lint, type check, build and test            |
+| `npm test`       | Build, then test the real server over stdio |
+| `npm run format` | Format and fix lint issues                  |
+
+The reasoning behind the main choices is in [DECISIONS.md](DECISIONS.md).
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,80 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openDatabase, resetDatabase } from "../src/database.js";
+
+describe("ticket database", () => {
+  let folder: string;
+  let path: string;
+  let db: DatabaseSync;
+
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), "ticket-triage-"));
+    path = join(folder, "tickets.db");
+    db = openDatabase(path);
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(folder, { recursive: true });
+  });
+
+  const countByStatus = () =>
+    Object.fromEntries(
+      db
+        .prepare("SELECT status, count(*) AS total FROM tickets GROUP BY status")
+        .all()
+        .map((row) => [row.status, row.total]),
+    );
+
+  it("starts with the sample tickets", () => {
+    expect(countByStatus()).toEqual({ new: 60, triaged: 40 });
+  });
+
+  it("dates the sample tickets within the last 15 days", () => {
+    const row = db.prepare("SELECT min(created_at) AS first, max(created_at) AS last FROM tickets");
+    const { first, last } = row.get() as { first: string; last: string };
+    expect(Date.parse(first)).toBeGreaterThan(Date.now() - 15 * 24 * 3_600_000);
+    expect(Date.parse(last)).toBeLessThan(Date.now());
+  });
+
+  it("keeps changes when reopened", () => {
+    db.exec("UPDATE tickets SET status = 'merged', duplicate_of = 21 WHERE id = 43");
+    db.close();
+    db = openDatabase(path);
+    expect(countByStatus()).toEqual({ new: 59, triaged: 40, merged: 1 });
+  });
+
+  it("upgrades a database from version 1 without losing changes", () => {
+    db.exec("UPDATE tickets SET status = 'merged', duplicate_of = 21 WHERE id = 43");
+    db.exec("DROP TABLE history; PRAGMA user_version = 1");
+    db.close();
+    db = openDatabase(path);
+    expect(countByStatus()).toEqual({ new: 59, triaged: 40, merged: 1 });
+    expect(db.prepare("SELECT count(*) AS total FROM history").get()?.total).toBe(0);
+  });
+
+  it("refuses a database from a newer version", () => {
+    db.exec("PRAGMA user_version = 99");
+    expect(() => openDatabase(path)).toThrow(/unsupported/i);
+  });
+
+  it("restores the sample tickets on reset", () => {
+    db.exec("UPDATE tickets SET status = 'merged', duplicate_of = 21 WHERE id = 43");
+    resetDatabase(db);
+    expect(countByStatus()).toEqual({ new: 60, triaged: 40 });
+  });
+
+  it.each([
+    ["merged without an original", "status = 'merged'"],
+    ["an original without being merged", "duplicate_of = 21"],
+    ["a duplicate of itself", "status = 'merged', duplicate_of = 43"],
+    ["a duplicate of an unknown ticket", "status = 'merged', duplicate_of = 999"],
+    ["triaged without a category", "status = 'triaged', priority = 'low'"],
+    ["an unknown category", "category = 'banana'"],
+  ])("refuses a ticket that is %s", (_case, change) => {
+    expect(() => db.exec(`UPDATE tickets SET ${change} WHERE id = 43`)).toThrow(/constraint/i);
+  });
+});

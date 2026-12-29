@@ -1,0 +1,279 @@
+import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
+import * as z from "zod/v4";
+import { ACTIONS, transaction } from "./database.js";
+import { CATEGORIES, PRIORITIES, STATUSES } from "./vocabulary.js";
+
+export const ticketSchema = z.object({
+  id: z.int(),
+  title: z.string(),
+  description: z.string(),
+  requester: z.string(),
+  createdAt: z.string(),
+  status: z.enum(STATUSES),
+  category: z.enum(CATEGORIES).nullable(),
+  priority: z.enum(PRIORITIES).nullable(),
+  duplicateOf: z.int().nullable(),
+});
+
+export type Ticket = z.infer<typeof ticketSchema>;
+
+export const historyEntrySchema = z.object({
+  action: z.enum(ACTIONS),
+  detail: z.string(),
+  createdAt: z.string(),
+});
+
+export type HistoryEntry = z.infer<typeof historyEntrySchema>;
+
+export const classificationSchema = z.object({
+  id: z.int().positive().describe("Ticket number."),
+  category: z.enum(CATEGORIES),
+  priority: z.enum(PRIORITIES),
+});
+
+export type Classification = z.infer<typeof classificationSchema>;
+
+export type Change =
+  | { kind: "classify"; tickets: Classification[] }
+  | { kind: "merge"; duplicateId: number; originalId: number }
+  | { kind: "unmerge"; id: number };
+
+/** A request that breaks a rule. The message is meant for the assistant. */
+export class TicketError extends Error {}
+
+export interface TicketFilter {
+  status?: Ticket["status"] | undefined;
+  category?: Ticket["category"] | undefined;
+  priority?: Ticket["priority"] | undefined;
+  createdSince?: string | undefined;
+}
+
+export interface Page {
+  limit: number;
+  offset: number;
+}
+
+export interface TicketPage {
+  total: number;
+  tickets: Ticket[];
+}
+
+const COLUMNS = `id, title, description, requester, created_at AS createdAt, status, category,
+  priority, duplicate_of AS duplicateOf`;
+
+/** The tickets and the rules for changing them. All SQL about tickets lives here. */
+export class TicketStore {
+  constructor(private readonly db: DatabaseSync) {}
+
+  /** Newest first. */
+  list(filter: TicketFilter, page: Page): TicketPage {
+    const conditions: string[] = [];
+    const values: string[] = [];
+    const add = (condition: string, value: string | null | undefined) => {
+      if (value == null) return;
+      conditions.push(condition);
+      values.push(value);
+    };
+    add("status = ?", filter.status);
+    add("category = ?", filter.category);
+    add("priority = ?", filter.priority);
+    // Stored dates are UTC in one fixed format, so they compare correctly as text.
+    add(
+      "created_at >= ?",
+      filter.createdSince === undefined ? undefined : new Date(filter.createdSince).toISOString(),
+    );
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    return this.page(where, "created_at DESC, id DESC", values, page);
+  }
+
+  get(id: number): Ticket | undefined {
+    const row = this.db.prepare(`SELECT ${COLUMNS} FROM tickets WHERE id = ?`).get(id);
+    return row && ticketSchema.parse(row);
+  }
+
+  /** Tickets merged into this one. */
+  duplicatesOf(id: number): number[] {
+    const rows = this.db
+      .prepare("SELECT id FROM tickets WHERE duplicate_of = ? ORDER BY id")
+      .all(id);
+    return rows.map((row) => Number(row.id));
+  }
+
+  /** Every change made to a ticket, oldest first. */
+  history(id: number): HistoryEntry[] {
+    const rows = this.db
+      .prepare(
+        "SELECT action, detail, created_at AS createdAt FROM history WHERE ticket_id = ? ORDER BY id",
+      )
+      .all(id);
+    return z.array(historyEntrySchema).parse(rows);
+  }
+
+  /** Checks that a change is allowed, without making it. Returns the tickets it involves. */
+  preview(change: Change): Ticket[] {
+    const before = this.involved(change);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.perform(change, "preview");
+    } finally {
+      this.db.exec("ROLLBACK");
+    }
+    return before;
+  }
+
+  /**
+   * Makes a change the user approved: completely, or not at all. Refused if a ticket is no longer
+   * as it was in `before`, because the user approved something else than what would happen.
+   */
+  apply(change: Change, before: Ticket[], approvedIn: string): void {
+    transaction(this.db, () => {
+      for (const ticket of before) {
+        if (!isDeepStrictEqual(this.get(ticket.id), ticket)) {
+          throw new TicketError(`Ticket ${ticket.id} has changed since this was proposed.`);
+        }
+      }
+      this.perform(change, approvedIn);
+    });
+  }
+
+  /** Tickets containing at least one of the words, those containing the most words first. */
+  search(words: string[], page: Page): TicketPage {
+    if (words.length === 0) return { total: 0, tickets: [] };
+    // instr() rather than LIKE, so "%" and "_" in a search are ordinary characters.
+    const matches = words
+      .map(() => "(instr(lower(title || ' ' || description), lower(?)) > 0)")
+      .join(" + ");
+    return this.page(
+      `WHERE (${matches}) > 0`,
+      `(${matches}) DESC, created_at DESC, id DESC`,
+      words,
+      page,
+      words,
+    );
+  }
+
+  require(id: number): Ticket {
+    const ticket = this.get(id);
+    if (!ticket) throw new TicketError(`Ticket ${id} does not exist.`);
+    return ticket;
+  }
+
+  private involved(change: Change): Ticket[] {
+    switch (change.kind) {
+      case "classify":
+        return change.tickets.map(({ id }) => this.require(id));
+      case "merge":
+        return [this.require(change.duplicateId), this.require(change.originalId)];
+      case "unmerge": {
+        const ticket = this.require(change.id);
+        return ticket.duplicateOf === null ? [ticket] : [ticket, this.require(ticket.duplicateOf)];
+      }
+    }
+  }
+
+  private perform(change: Change, approvedIn: string): void {
+    switch (change.kind) {
+      case "classify":
+        this.classify(change.tickets, approvedIn);
+        break;
+      case "merge":
+        this.merge(change.duplicateId, change.originalId, approvedIn);
+        break;
+      case "unmerge":
+        this.unmerge(change.id, approvedIn);
+        break;
+    }
+  }
+
+  private classify(classifications: Classification[], approvedIn: string): void {
+    for (const { id, category, priority } of classifications) {
+      const ticket = this.require(id);
+      if (ticket.duplicateOf !== null) {
+        throw new TicketError(
+          `Ticket ${id} is merged into ticket ${ticket.duplicateOf}. Classify that one instead.`,
+        );
+      }
+      if (ticket.category === category && ticket.priority === priority) continue;
+
+      this.db
+        .prepare("UPDATE tickets SET status = 'triaged', category = ?, priority = ? WHERE id = ?")
+        .run(category, priority, id);
+      const before = ticket.category ? `${ticket.category}, ${ticket.priority}` : "unclassified";
+      this.record(id, "classified", `${before} -> ${category}, ${priority}`, approvedIn);
+    }
+  }
+
+  /** Links a duplicate to its original. Nothing is deleted, so it can be undone. */
+  private merge(duplicateId: number, originalId: number, approvedIn: string): void {
+    if (duplicateId === originalId) {
+      throw new TicketError("A ticket cannot be merged into itself.");
+    }
+    const duplicate = this.require(duplicateId);
+    const original = this.require(originalId);
+    if (duplicate.duplicateOf !== null) {
+      throw new TicketError(
+        `Ticket ${duplicateId} is already merged into ticket ${duplicate.duplicateOf}.`,
+      );
+    }
+    if (original.duplicateOf !== null) {
+      throw new TicketError(
+        `Ticket ${originalId} is itself merged into ticket ${original.duplicateOf}. Use that one as the original.`,
+      );
+    }
+    // Keeps links one level deep: a duplicate always points straight to a live ticket.
+    const attached = this.duplicatesOf(duplicateId);
+    if (attached.length > 0) {
+      throw new TicketError(
+        `Ticket ${duplicateId} is the original of ${attached.join(", ")}. Merge in the other direction, or undo those merges first.`,
+      );
+    }
+
+    this.db
+      .prepare("UPDATE tickets SET status = 'merged', duplicate_of = ? WHERE id = ?")
+      .run(originalId, duplicateId);
+    this.record(duplicateId, "merged", `merged into ticket ${originalId}`, approvedIn);
+    this.record(originalId, "merged", `received duplicate ticket ${duplicateId}`, approvedIn);
+  }
+
+  /** Makes a merged ticket independent again, with the classification it had. */
+  private unmerge(id: number, approvedIn: string): void {
+    const ticket = this.require(id);
+    if (ticket.duplicateOf === null) throw new TicketError(`Ticket ${id} is not merged.`);
+
+    this.db
+      .prepare("UPDATE tickets SET status = ?, duplicate_of = NULL WHERE id = ?")
+      .run(ticket.category ? "triaged" : "new", id);
+    this.record(id, "unmerged", `separated from ticket ${ticket.duplicateOf}`, approvedIn);
+    this.record(ticket.duplicateOf, "unmerged", `released ticket ${id}`, approvedIn);
+  }
+
+  private record(
+    ticketId: number,
+    action: HistoryEntry["action"],
+    detail: string,
+    approvedIn: string,
+  ): void {
+    this.db
+      .prepare("INSERT INTO history (ticket_id, action, detail, created_at) VALUES (?, ?, ?, ?)")
+      .run(ticketId, action, `${detail} (approved in ${approvedIn})`, new Date().toISOString());
+  }
+
+  private page(
+    where: string,
+    orderBy: string,
+    whereValues: string[],
+    { limit, offset }: Page,
+    orderValues: string[] = [],
+  ): TicketPage {
+    const count = this.db.prepare(`SELECT count(*) AS total FROM tickets ${where}`);
+    const rows = this.db
+      .prepare(`SELECT ${COLUMNS} FROM tickets ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
+      .all(...whereValues, ...orderValues, limit, offset);
+    return {
+      total: Number(count.get(...whereValues)?.total),
+      tickets: z.array(ticketSchema).parse(rows),
+    };
+  }
+}
