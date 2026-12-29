@@ -13,7 +13,8 @@ support tickets and spot duplicates, with a human approving every merge.
 - [x] Read tools: list, read and search tickets
 - [x] Action tools: classify and merge, with a history
 - [x] Review UI inside the chat (MCP App)
-- [ ] Measured duplicate detection score and demo
+- [x] Measured duplicate detection score
+- [ ] Demo
 - [ ] GitHub Issues as a ticket source
 
 ## Run it
@@ -94,6 +95,20 @@ restore the sample tickets.
    every pair of duplicates, and propose merging them."
 3. Approve every proposal without judging it: the goal is to measure the assistant, not you.
 4. Run `npm run score`. It compares the merged pairs with the answer key.
+
+Result of one run with Claude Opus 5.6 in Claude Desktop, on 29 December 2026:
+
+| Measure                   | Result   |
+| ------------------------- | -------- |
+| Duplicates found          | 15 of 15 |
+| False alarms              | 0        |
+| Lookalikes wrongly merged | 0 of 8   |
+
+The assistant could have opened files in that client, but the session log shows it used only this
+server's ticket tools to read the data.
+
+This is a single run on 100 fictional tickets written with AI assistance. Real tickets are messier, so
+do not expect a perfect score on them.
 
 ## Develop
 
