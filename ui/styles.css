@@ -120,9 +120,11 @@ details[open] > summary::after {
   min-width: 0;
 }
 
-/* GitHub issues often have several paragraphs. */
+/* GitHub issues often have several paragraphs, and some are very long. */
 .description {
+  max-height: 400px;
   margin-top: 4px;
+  overflow-y: auto;
   white-space: pre-line;
 }
 

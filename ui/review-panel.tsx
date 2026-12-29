@@ -1,12 +1,23 @@
-import { type ReactNode, useState } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
 import type { ProposalView } from "../src/proposal-view.js";
-import type { Classification, Ticket } from "../src/ticket-store.js";
+import type { Classification, ListedTicket } from "../src/ticket-store.js";
 import { CATEGORIES, PRIORITIES } from "../src/vocabulary.js";
 import { HistoryList } from "./history-list.js";
-import { type Decide, type Outcome, useReview } from "./use-review.js";
+import { type Decide, type Outcome, type ReadDescription, useReview } from "./use-review.js";
+
+const Descriptions = createContext<ReadDescription>(async () => undefined);
 
 export function ReviewPanel() {
-  const { connectionFailed, problem, view, tokens, decide } = useReview();
+  const { readDescription, ...review } = useReview();
+  return (
+    <Descriptions value={readDescription}>
+      <Content {...review} />
+    </Descriptions>
+  );
+}
+
+function Content(props: Omit<ReturnType<typeof useReview>, "readDescription">) {
+  const { connectionFailed, problem, view, tokens, decide } = props;
 
   if (connectionFailed) return <p>This panel could not connect. Ask the assistant to try again.</p>;
   if (problem) return <p>{problem}</p>;
@@ -58,8 +69,8 @@ export function ReviewPanel() {
 }
 
 interface PairReviewProps {
-  duplicate: Ticket;
-  original: Ticket;
+  duplicate: ListedTicket;
+  original: ListedTicket;
   reason?: string;
   token: string;
   decide: Decide;
@@ -91,10 +102,10 @@ function PairReview(props: PairReviewProps) {
   );
 }
 
-function TicketCard({ ticket, position }: { ticket: Ticket; position: string }) {
+function TicketCard({ ticket, position }: { ticket: ListedTicket; position: string }) {
   return (
     <article>
-      <Expandable description={ticket.description}>
+      <Expandable ticket={ticket}>
         <span className="muted">
           #{ticket.id} · {position}
         </span>
@@ -108,13 +119,32 @@ function TicketCard({ ticket, position }: { ticket: Ticket; position: string }) 
 }
 
 /** Shows the essentials of a ticket. Clicking them reveals its description. */
-function Expandable({ description, children }: { description: string; children: ReactNode }) {
+function Expandable({ ticket, children }: { ticket: ListedTicket; children: ReactNode }) {
+  const readDescription = useContext(Descriptions);
+  const [complete, setComplete] = useState<string>();
+  const [status, setStatus] = useState<"idle" | "loading" | "failed">("idle");
+
+  // A long description arrives cut. The rest is loaded the first time it is needed.
+  const load = async () => {
+    if (!ticket.shortened || complete !== undefined || status === "loading") return;
+    setStatus("loading");
+    const description = await readDescription(ticket.id);
+    setComplete(description);
+    setStatus(description === undefined ? "failed" : "idle");
+  };
+
   return (
-    <details>
+    <details onToggle={(event) => event.currentTarget.open && load()}>
       <summary>
         <span className="essentials">{children}</span>
       </summary>
-      <p className="description">{description || "No description."}</p>
+      <div className="description">
+        <p>{complete ?? (ticket.description || "No description.")}</p>
+        {status === "loading" && <p className="muted">Loading the rest…</p>}
+        {status === "failed" && (
+          <p className="failed">The rest could not be loaded. Close and reopen to try again.</p>
+        )}
+      </div>
     </details>
   );
 }
@@ -148,7 +178,7 @@ function ClassificationReview(props: { items: ClassifyItems; token: string; deci
                   disabled={locked}
                   onChange={(event) => update(index, { kept: event.target.checked })}
                 />
-                <Expandable description={ticket.description}>
+                <Expandable ticket={ticket}>
                   <strong>
                     #{ticket.id} {ticket.title}
                   </strong>

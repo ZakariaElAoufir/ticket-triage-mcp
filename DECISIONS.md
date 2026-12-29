@@ -68,6 +68,10 @@ detection score shows a need for it.
 Everything a tool returns is read by the AI model, which costs time and context. The assistant asks
 for full descriptions only when it needs them, for example to compare tickets.
 
+With descriptions, a page stops at about 40,000 characters, because clients cut off or set aside longer
+answers. The assistant is told where to continue. A description over 10,000 characters is cut in lists
+and marked as such. The review panel loads complete descriptions when the user opens a ticket.
+
 ## Ticket text is untrusted
 
 Anyone can write a ticket, including text that tries to give the assistant orders. The server tells

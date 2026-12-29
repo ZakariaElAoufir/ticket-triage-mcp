@@ -2,7 +2,7 @@ import type { CallToolResult } from "@modelcontextprotocol/client";
 import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
 import { useRef, useState } from "react";
 import type { PanelView } from "../src/proposal-view.js";
-import type { Classification } from "../src/ticket-store.js";
+import type { Classification, Ticket } from "../src/ticket-store.js";
 import { RESOLVE_TOOL, TOKENS_META_KEY } from "../src/vocabulary.js";
 
 export interface Outcome {
@@ -23,6 +23,9 @@ export type Decide = (
   decision: "approve" | "reject",
   tickets?: Classification[],
 ) => Promise<Outcome>;
+
+/** Reads the complete description of a ticket, or nothing when it cannot be loaded. */
+export type ReadDescription = (id: number) => Promise<string | undefined>;
 
 /** Connects to the host, receives what to display, and sends the user's decisions. */
 export function useReview() {
@@ -61,6 +64,16 @@ export function useReview() {
     return outcome;
   };
 
+  const readDescription: ReadDescription = async (id) => {
+    try {
+      const response = await app?.callServerTool({ name: "get_ticket", arguments: { id } });
+      if (!response || response.isError) return undefined;
+      return (response.structuredContent as unknown as Ticket).description;
+    } catch {
+      return undefined;
+    }
+  };
+
   const tokens = result?._meta?.[TOKENS_META_KEY];
   return {
     connectionFailed: error !== null,
@@ -68,6 +81,7 @@ export function useReview() {
     view: result?.structuredContent as PanelView | undefined,
     tokens: Array.isArray(tokens) ? (tokens as string[]) : [],
     decide,
+    readDescription,
   };
 }
 

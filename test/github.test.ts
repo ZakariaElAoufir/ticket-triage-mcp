@@ -10,7 +10,7 @@ import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase } from "../src/database.js";
 import { GitHubSource, githubConfig } from "../src/github.js";
-import { TicketStore } from "../src/ticket-store.js";
+import { type TicketPage, TicketStore } from "../src/ticket-store.js";
 import { RESOLVE_TOOL, TOKENS_META_KEY } from "../src/vocabulary.js";
 
 const CREATED = "2026-01-01T00:00:00Z";
@@ -214,7 +214,7 @@ describe("GitHub settings", () => {
 });
 
 it("triages GitHub issues through the built server, on this computer only", async () => {
-  json([issue(1), issue(2, { body: "x".repeat(5000) })]);
+  json([issue(1), issue(2, { body: "x".repeat(30_000) })]);
   const folder = mkdtempSync(join(tmpdir(), "ticket-triage-"));
   const ui = { "io.modelcontextprotocol/ui": { mimeTypes: [RESOURCE_MIME_TYPE] } };
   const client = new Client(
@@ -240,15 +240,59 @@ it("triages GitHub issues through the built server, on this computer only", asyn
 
     const list = await call("list_tickets", { includeDescription: true });
     expect(list.structuredContent).toMatchObject({ total: 2 });
-    expect(JSON.stringify(list.structuredContent).length).toBeLessThan(2000);
+    const listed = (list.structuredContent as unknown as TicketPage).tickets;
+    expect(listed[0]).toMatchObject({ id: 2, shortened: true });
+    expect(listed[0]?.description).toHaveLength(10_001);
+    expect(listed[1]).not.toHaveProperty("shortened");
+
+    const full = await call("get_ticket", { id: 2 });
+    expect(full.structuredContent).toMatchObject({ description: "x".repeat(30_000) });
 
     const pairs = [{ duplicateId: 2, originalId: 1, reason: "Same." }];
     const proposed = await call("propose_merges", { pairs });
+    expect(proposed.structuredContent).toMatchObject({
+      items: [{ duplicate: { shortened: true }, original: { description: "It fails." } }],
+    });
     const tokens = proposed._meta?.[TOKENS_META_KEY] as string[];
     const result = await call(RESOLVE_TOOL, { token: tokens[0], decision: "approve" });
     expect(JSON.stringify(result.content)).toContain("not on GitHub");
     expect(requests.every(({ method }) => method === "GET")).toBe(true);
     expect(requests[0]?.headers.authorization).toBeUndefined();
+  } finally {
+    await client.close();
+    rmSync(folder, { recursive: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+it("splits long tickets into pages that miss none", async () => {
+  json(Array.from({ length: 12 }, (_, index) => issue(index + 1, { body: "y".repeat(9000) })));
+  const folder = mkdtempSync(join(tmpdir(), "ticket-triage-"));
+  const client = new Client({ name: "test", version: "1.0.0" });
+  try {
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [fileURLToPath(new URL("../dist/index.js", import.meta.url))],
+        env: {
+          TICKET_DB_PATH: join(folder, "tickets.db"),
+          TICKET_GITHUB_REPO: "acme/app",
+          TICKET_GITHUB_API_URL: url,
+        },
+        stderr: "ignore",
+      }),
+    );
+    const pages: number[][] = [];
+    let offset: number | undefined = 0;
+    while (offset !== undefined && pages.length < 12) {
+      const args = { includeDescription: true, limit: 100, offset };
+      const result = await client.callTool({ name: "list_tickets", arguments: args });
+      const page = result.structuredContent as unknown as TicketPage & { nextOffset?: number };
+      expect(JSON.stringify(page).length).toBeLessThan(41_000);
+      pages.push(page.tickets.map(({ id }) => id));
+      offset = page.nextOffset;
+    }
+    expect(pages.map((page) => page.length)).toEqual([4, 4, 4]);
+    expect(pages.flat()).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
   } finally {
     await client.close();
     rmSync(folder, { recursive: true, maxRetries: 5, retryDelay: 100 });

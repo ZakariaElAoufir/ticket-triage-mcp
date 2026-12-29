@@ -19,6 +19,9 @@ export const ticketSchema = z.object({
 
 export type Ticket = z.infer<typeof ticketSchema>;
 
+/** A ticket as sent in a list or a proposal, where a long description is cut. */
+export type ListedTicket = Ticket & { shortened?: true };
+
 /** What GitHub knows about a ticket. The rest is decided here. */
 export type SyncedTicket = Pick<
   Ticket,

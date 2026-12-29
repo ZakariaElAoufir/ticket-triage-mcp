@@ -18,6 +18,7 @@ import {
   activitySchema,
   classificationSchema,
   historyEntrySchema,
+  type ListedTicket,
   type Ticket,
   TicketError,
   type TicketPage,
@@ -52,7 +53,11 @@ const REVIEW_PANEL_URI = "ui://ticket-triage/review.html";
 
 const MAX_PAGE_SIZE = 100;
 const MAX_PAIRS = 20;
-const MAX_LISTED_DESCRIPTION = 1000;
+// Clients cut off or set aside very long answers, so a page of tickets stops before that.
+const MAX_PAGE_CHARACTERS = 40_000;
+const MAX_LISTED_DESCRIPTION = 10_000;
+// The panel loads the rest when the user opens a ticket.
+const MAX_PROPOSED_DESCRIPTION = 1000;
 const pageInput = {
   limit: z.int().min(1).max(MAX_PAGE_SIZE).default(25).describe("Maximum number of tickets."),
   offset: z.int().min(0).default(0).describe("Number of tickets to skip, to read the next page."),
@@ -70,7 +75,18 @@ const ticketDetailSchema = ticketSchema.extend({
 
 const pageOutput = z.object({
   total: z.int().describe("Number of matching tickets, including those not returned."),
-  tickets: z.array(ticketSchema.partial({ description: true })),
+  tickets: z.array(
+    ticketSchema.partial({ description: true }).extend({
+      shortened: z
+        .literal(true)
+        .optional()
+        .describe("Only the start of the description is here. get_ticket returns all of it."),
+    }),
+  ),
+  nextOffset: z
+    .int()
+    .optional()
+    .describe("There are more tickets: pass this as offset to read them. Pages vary in length."),
   notice: z.string().optional().describe("A limit of this list that the user should know about."),
 });
 
@@ -112,7 +128,8 @@ export function createServer(
     async ({ includeDescription, limit, offset, ...filter }) =>
       attempt(async () => {
         const notice = await github?.refresh();
-        return success(present(store.list(filter, { limit, offset }), includeDescription, notice));
+        const page = store.list(filter, { limit, offset });
+        return success(present(page, offset, includeDescription, notice));
       }),
   );
 
@@ -125,6 +142,8 @@ export function createServer(
       inputSchema: z.object({ id: ticketId }),
       outputSchema: ticketDetailSchema,
       annotations: READ_ONLY,
+      // The panel also uses it, to show the complete description of a ticket.
+      _meta: { ui: { visibility: ["model", "app"] } },
     },
     async ({ id }) =>
       attempt(async () => {
@@ -157,7 +176,8 @@ export function createServer(
       attempt(async () => {
         const notice = await github?.refresh();
         const words = [...new Set(query.toLowerCase().split(/\s+/))];
-        return success(present(store.search(words, { limit, offset }), includeDescription, notice));
+        const page = store.search(words, { limit, offset });
+        return success(present(page, offset, includeDescription, notice));
       }),
   );
 
@@ -229,7 +249,7 @@ export function createServer(
       attempt(() =>
         requestApproval(server, ctx, desk, [{ kind: "classify", tickets }], ([before = []]) => ({
           kind: "classify",
-          items: zip(before.map(shorten), tickets).map(([ticket, proposed]) => ({
+          items: zip(before.map(forPanel), tickets).map(([ticket, proposed]) => ({
             ticket,
             proposed,
           })),
@@ -350,20 +370,41 @@ function detail(store: TicketStore, id: number) {
 }
 
 /** Leaves descriptions out unless asked for, to keep long lists light for the assistant. */
-function present({ total, tickets }: TicketPage, includeDescription: boolean, notice?: string) {
+function present(
+  { total, tickets }: TicketPage,
+  offset: number,
+  includeDescription: boolean,
+  notice?: string,
+) {
+  const listed = includeDescription
+    ? fitPage(tickets.map((ticket) => shorten(ticket, MAX_LISTED_DESCRIPTION)))
+    : tickets.map(withoutDescription);
+  const next = offset + listed.length;
   return {
     total,
-    tickets: tickets.map(includeDescription ? shorten : withoutDescription),
+    tickets: listed,
+    ...(listed.length > 0 && next < total && { nextOffset: next }),
     ...(notice && { notice }),
   };
 }
 
-/** GitHub issues can be very long, and a list or a panel holds many of them. */
-function shorten(ticket: Ticket): Ticket {
-  if (ticket.description.length <= MAX_LISTED_DESCRIPTION) return ticket;
-  const start = ticket.description.slice(0, MAX_LISTED_DESCRIPTION);
-  return { ...ticket, description: `${start}… [shortened: see the full ticket]` };
+/** Keeps the first tickets that fit in one answer. A single ticket always fits. */
+function fitPage(tickets: ListedTicket[]): ListedTicket[] {
+  let size = 0;
+  const end = tickets.findIndex((ticket) => {
+    size += JSON.stringify(ticket).length;
+    return size > MAX_PAGE_CHARACTERS;
+  });
+  return end === -1 ? tickets : tickets.slice(0, end);
 }
+
+/** GitHub issues can be very long, and a list or a panel holds many of them. */
+function shorten(ticket: Ticket, maxLength: number): ListedTicket {
+  if (ticket.description.length <= maxLength) return ticket;
+  return { ...ticket, description: `${ticket.description.slice(0, maxLength)}…`, shortened: true };
+}
+
+const forPanel = (ticket: Ticket) => shorten(ticket, MAX_PROPOSED_DESCRIPTION);
 
 function withoutDescription({ description: _, ...ticket }: Ticket): Omit<Ticket, "description"> {
   return ticket;
@@ -396,5 +437,5 @@ function zip<A, B>(first: A[], second: B[]): [A, B][] {
 
 function asPair([duplicate, original]: Ticket[]) {
   if (!duplicate || !original) throw new Error("Expected a duplicate and its original");
-  return { duplicate: shorten(duplicate), original: shorten(original) };
+  return { duplicate: forPanel(duplicate), original: forPanel(original) };
 }
