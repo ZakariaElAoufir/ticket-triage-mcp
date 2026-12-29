@@ -18,7 +18,8 @@ account.
 
 1. Download `ticket-triage-mcp.mcpb` from the
    [latest release](https://github.com/ZakariaElAoufir/ticket-triage-mcp/releases/latest).
-2. Double-click it, or drag it into **Settings → Extensions**.
+2. In Claude Desktop, open **Settings → Desktop app → Extensions → Advanced settings**, and choose the
+   file to install. Double-clicking it does not work with every version of Claude Desktop.
 3. Enter a GitHub repository, or leave it empty to try the sample tickets.
 
 Then ask "show me the newest tickets". Nothing else needs to be installed.
