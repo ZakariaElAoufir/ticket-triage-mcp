@@ -148,7 +148,16 @@ input[type="checkbox"] {
   margin: 3px 0 0;
 }
 
+/* A category can have a long name. */
+li > select {
+  max-width: 180px;
+}
+
 @media (max-width: 520px) {
+  li > select {
+    max-width: none;
+  }
+
   li {
     grid-template-columns: 1fr 1fr;
   }

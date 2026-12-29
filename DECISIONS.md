@@ -63,6 +63,15 @@ the problem, not only of the wording.
 Semantic search would need an embedding model to download and run. It can be added if the measured
 detection score shows a need for it.
 
+## Categories belong to the user
+
+A helpdesk and a software project do not sort tickets the same way, so categories are a setting. The
+assistant can only pick from the list, and the server checks it again on approval. For GitHub issues,
+the default list is the labels that GitHub creates in every new repository.
+
+Changing the list never rewrites past decisions: a ticket keeps its old category, and can be found by
+it, until the user approves a new one.
+
 ## Lists leave descriptions out by default
 
 Everything a tool returns is read by the AI model, which costs time and context. The assistant asks

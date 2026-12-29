@@ -16,7 +16,6 @@ import type { ApprovalDesk } from "./approval-desk.js";
 import type { GitHubSource } from "./github.js";
 import {
   activitySchema,
-  classificationSchema,
   historyEntrySchema,
   type ListedTicket,
   type Ticket,
@@ -25,7 +24,7 @@ import {
   type TicketStore,
   ticketSchema,
 } from "./ticket-store.js";
-import { CATEGORIES, PRIORITIES, RESOLVE_TOOL, STATUSES, TOKENS_META_KEY } from "./vocabulary.js";
+import { PRIORITIES, RESOLVE_TOOL, STATUSES, TOKENS_META_KEY } from "./vocabulary.js";
 
 export const SERVER_NAME = "ticket-triage-mcp";
 
@@ -96,6 +95,7 @@ const ticketId = z.int().positive().describe("Ticket number.");
 export function createServer(
   store: TicketStore,
   desk: ApprovalDesk,
+  categories: string[],
   github?: GitHubSource,
 ): McpServer {
   const server = new McpServer(
@@ -111,7 +111,7 @@ export function createServer(
       inputSchema: z.object({
         status: z.enum(STATUSES).optional(),
         category: z
-          .enum(CATEGORIES)
+          .enum([...new Set([...categories, ...store.categoriesInUse()])])
           .optional()
           .describe("Only finds tickets already classified; new tickets have no category."),
         priority: z.enum(PRIORITIES).optional(),
@@ -221,7 +221,7 @@ export function createServer(
   );
 
   const classificationsSchema = z
-    .array(classificationSchema)
+    .array(z.object({ id: ticketId, category: z.enum(categories), priority: z.enum(PRIORITIES) }))
     .min(1)
     .max(MAX_PAGE_SIZE)
     .refine((tickets) => new Set(tickets.map(({ id }) => id)).size === tickets.length, {
@@ -241,7 +241,8 @@ export function createServer(
       title: "Propose a classification",
       description:
         "Propose a category and priority for tickets, or a correction. The user reviews them all " +
-        "in one list. Read the full descriptions first and send all tickets in a single call.",
+        "in one list. Read the full descriptions first and send all tickets in a single call. A " +
+        "ticket may still have a category that is no longer offered here: it needs a new one.",
       inputSchema: z.object({ tickets: classificationsSchema }),
       ...proposal,
     },
@@ -249,6 +250,7 @@ export function createServer(
       attempt(() =>
         requestApproval(server, ctx, desk, [{ kind: "classify", tickets }], ([before = []]) => ({
           kind: "classify",
+          categories,
           items: zip(before.map(forPanel), tickets).map(([ticket, proposed]) => ({
             ticket,
             proposed,

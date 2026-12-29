@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ticketCategories } from "../src/categories.js";
 import { openDatabase } from "../src/database.js";
 import { GitHubSource, githubConfig } from "../src/github.js";
 import { type TicketPage, TicketStore } from "../src/ticket-store.js";
@@ -213,9 +214,33 @@ describe("GitHub settings", () => {
   });
 });
 
+describe("categories", () => {
+  it("suits the source unless the user chooses", () => {
+    expect(ticketCategories({})).toContain("hardware");
+    expect(ticketCategories({ TICKET_GITHUB_REPO: "acme/app" })).toContain("bug");
+    const env = { TICKET_GITHUB_REPO: "acme/app", TICKET_CATEGORIES: " Bug, good first issue ,," };
+    expect(ticketCategories(env)).toEqual(["Bug", "good first issue"]);
+  });
+
+  it.each([
+    ["the same category twice", "bug, Bug"],
+    ["a name GitHub would refuse", "x".repeat(51)],
+    ["hidden characters", "bug\u200b"],
+    ["too many", Array.from({ length: 51 }, (_, index) => `c${index}`).join()],
+  ])("refuses %s", (_case, value) => {
+    expect(() => ticketCategories({ TICKET_CATEGORIES: value })).toThrow("TICKET_CATEGORIES");
+  });
+});
+
 it("triages GitHub issues through the built server, on this computer only", async () => {
   json([issue(1), issue(2, { body: "x".repeat(30_000) })]);
   const folder = mkdtempSync(join(tmpdir(), "ticket-triage-"));
+  const path = join(folder, "tickets.db");
+  // A ticket classified before the user changed the categories.
+  const db = openDatabase(path, "acme/app");
+  db.exec(`INSERT INTO tickets (id, title, description, requester, created_at, status, category, priority)
+    VALUES (1, '', '', '', '', 'triaged', 'software', 'low')`);
+  db.close();
   const ui = { "io.modelcontextprotocol/ui": { mimeTypes: [RESOURCE_MIME_TYPE] } };
   const client = new Client(
     { name: "test", version: "1.0.0" },
@@ -227,7 +252,8 @@ it("triages GitHub issues through the built server, on this computer only", asyn
         command: process.execPath,
         args: [fileURLToPath(new URL("../dist/index.js", import.meta.url))],
         env: {
-          TICKET_DB_PATH: join(folder, "tickets.db"),
+          TICKET_DB_PATH: path,
+          TICKET_CATEGORIES: "bug, idea",
           TICKET_GITHUB_REPO: "acme/app",
           TICKET_GITHUB_API_URL: url,
         },
@@ -247,6 +273,23 @@ it("triages GitHub issues through the built server, on this computer only", asyn
 
     const full = await call("get_ticket", { id: 2 });
     expect(full.structuredContent).toMatchObject({ description: "x".repeat(30_000) });
+
+    const old = await call("list_tickets", { category: "software" });
+    expect(old.structuredContent).toMatchObject({ total: 1, tickets: [{ id: 1 }] });
+    const refused = await call("propose_classification", {
+      tickets: [{ id: 1, category: "software", priority: "low" }],
+    });
+    expect(refused.isError).toBe(true);
+    const tickets = [{ id: 1, category: "bug", priority: "low" }];
+    const classified = await call("propose_classification", { tickets });
+    expect(classified.structuredContent).toMatchObject({ categories: ["bug", "idea"] });
+    const approvals = classified._meta?.[TOKENS_META_KEY] as string[];
+    const invented = [{ id: 1, category: "invented", priority: "low" }];
+    const args = { token: approvals[0], decision: "approve" };
+    expect((await call(RESOLVE_TOOL, { ...args, tickets: invented })).isError).toBe(true);
+    expect((await call(RESOLVE_TOOL, args)).isError).toBeFalsy();
+    const changed = await call("get_ticket", { id: 1 });
+    expect(changed.structuredContent).toMatchObject({ category: "bug" });
 
     const pairs = [{ duplicateId: 2, originalId: 1, reason: "Same." }];
     const proposed = await call("propose_merges", { pairs });

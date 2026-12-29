@@ -2,10 +2,10 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import * as z from "zod/v4";
-import { ACTIONS, CATEGORIES, PRIORITIES, STATUSES } from "./vocabulary.js";
+import { ACTIONS, PRIORITIES, STATUSES } from "./vocabulary.js";
 
 const SAMPLE_TICKETS = new URL("../data/tickets.json", import.meta.url);
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const HOUR_MS = 3_600_000;
 
 const sampleTicketsSchema = z.array(
@@ -15,7 +15,7 @@ const sampleTicketsSchema = z.array(
     description: z.string().min(1),
     requester: z.string().min(1),
     hoursAgo: z.number().nonnegative(),
-    category: z.enum(CATEGORIES).optional(),
+    category: z.string().min(1).optional(),
     priority: z.enum(PRIORITIES).optional(),
   }),
 );
@@ -30,7 +30,7 @@ const TICKETS_TABLE = `
     requester TEXT NOT NULL,
     created_at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'new' CHECK (status IN (${sqlList(STATUSES)})),
-    category TEXT CHECK (category IN (${sqlList(CATEGORIES)})),
+    category TEXT CHECK (category <> ''),
     priority TEXT CHECK (priority IN (${sqlList(PRIORITIES)})),
     duplicate_of INTEGER REFERENCES tickets (id),
     closed_at TEXT,
@@ -52,7 +52,7 @@ const SYNC_TABLE = `
 
 // What is needed to undo a change, and to know that it was undone.
 const UNDO_COLUMNS = [
-  `previous_category TEXT CHECK (previous_category IN (${sqlList(CATEGORIES)}))`,
+  "previous_category TEXT",
   `previous_priority TEXT CHECK (previous_priority IN (${sqlList(PRIORITIES)}))`,
   "undoes INTEGER REFERENCES history (id)",
 ];
@@ -88,6 +88,28 @@ const UPGRADE_FROM_2 = `
   )
   WHERE detail LIKE 'separated from %';
 `;
+
+// Until version 4, the tables only accepted a fixed list of categories. SQLite cannot remove such a
+// rule, so the tables are created again and filled with the same rows.
+const TICKET_COLUMNS =
+  "id, title, description, requester, created_at, status, category, priority, duplicate_of, closed_at";
+const HISTORY_COLUMNS =
+  "id, ticket_id, action, detail, created_at, previous_category, previous_priority, undoes";
+
+function recreateTables(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TEMP TABLE old_tickets AS SELECT ${TICKET_COLUMNS} FROM tickets;
+    CREATE TEMP TABLE old_history AS SELECT ${HISTORY_COLUMNS} FROM history;
+    DROP TABLE history;
+    DROP TABLE tickets;
+    ${TICKETS_TABLE}
+    ${HISTORY_TABLE}
+    INSERT INTO tickets (${TICKET_COLUMNS}) SELECT ${TICKET_COLUMNS} FROM old_tickets;
+    INSERT INTO history (${HISTORY_COLUMNS}) SELECT ${HISTORY_COLUMNS} FROM old_history;
+    DROP TABLE old_tickets;
+    DROP TABLE old_history;
+  `);
+}
 
 /** Runs `work` atomically, holding the write lock so two running servers cannot interleave. */
 export function transaction(db: DatabaseSync, work: () => void): void {
@@ -145,8 +167,11 @@ function prepareSchema(db: DatabaseSync, repository: string | undefined): void {
   } else {
     if (version === 1) db.exec(HISTORY_TABLE);
     if (version === 2) db.exec(UPGRADE_FROM_2);
-    db.exec("ALTER TABLE tickets ADD COLUMN closed_at TEXT;");
-    db.exec(SYNC_TABLE);
+    if (version < 4) {
+      db.exec("ALTER TABLE tickets ADD COLUMN closed_at TEXT;");
+      db.exec(SYNC_TABLE);
+    }
+    recreateTables(db);
   }
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }

@@ -1,5 +1,4 @@
 // Shared with the in-chat interface, so this file must not import anything from Node.js.
-export const CATEGORIES = ["access", "email", "hardware", "network", "software", "other"] as const;
 export const PRIORITIES = ["low", "medium", "high", "urgent"] as const;
 export const STATUSES = ["new", "triaged", "merged"] as const;
 export const ACTIONS = ["classified", "merged", "unmerged"] as const;

@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useContext, useState } from "react";
 import type { ProposalView } from "../src/proposal-view.js";
 import type { Classification, ListedTicket } from "../src/ticket-store.js";
-import { CATEGORIES, PRIORITIES } from "../src/vocabulary.js";
+import { PRIORITIES } from "../src/vocabulary.js";
 import { HistoryList } from "./history-list.js";
 import { type Decide, type Outcome, type ReadDescription, useReview } from "./use-review.js";
 
@@ -30,7 +30,7 @@ function Content(props: Omit<ReturnType<typeof useReview>, "readDescription">) {
   }
 
   if (view.kind === "classify") {
-    return <ClassificationReview items={view.items} token={tokens[0] ?? ""} decide={decide} />;
+    return <ClassificationReview {...view} token={tokens[0] ?? ""} decide={decide} />;
   }
 
   const count = view.items.length;
@@ -149,10 +149,10 @@ function Expandable({ ticket, children }: { ticket: ListedTicket; children: Reac
   );
 }
 
-type ClassifyItems = Extract<ProposalView, { kind: "classify" }>["items"];
+type ClassifyView = Extract<ProposalView, { kind: "classify" }>;
 
-function ClassificationReview(props: { items: ClassifyItems; token: string; decide: Decide }) {
-  const { items, token, decide } = props;
+function ClassificationReview(props: ClassifyView & { token: string; decide: Decide }) {
+  const { items, categories, token, decide } = props;
   const [rows, setRows] = useState(() => items.map(({ proposed }) => ({ proposed, kept: true })));
   const [locked, setLocked] = useState(false);
   const kept = rows.filter((row) => row.kept).map((row) => row.proposed);
@@ -190,7 +190,7 @@ function ClassificationReview(props: { items: ClassifyItems; token: string; deci
               </div>
               <Choice
                 label={`Category of ticket ${ticket.id}`}
-                options={CATEGORIES}
+                options={categories}
                 value={proposed.category}
                 disabled={locked || !row.kept}
                 onChange={(category) => update(index, { proposed: { ...proposed, category } })}

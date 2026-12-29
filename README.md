@@ -66,6 +66,21 @@ with read-only access to its issues. A public repository needs no token, but Git
 - **Hidden text is removed**, such as HTML comments, because it could give the assistant orders that
   you would not see on GitHub.
 
+## Choose your categories
+
+| Tickets        | Default categories                                             |
+| -------------- | -------------------------------------------------------------- |
+| Sample tickets | `access`, `email`, `hardware`, `network`, `software`, `other` |
+| GitHub issues  | `bug`, `enhancement`, `documentation`, `question`, `other`     |
+
+To use your own, add them to the same `env` block, separated by commas:
+
+```json
+"TICKET_CATEGORIES": "bug, feature, performance, security"
+```
+
+Tickets that are already classified keep their category until you approve a new one.
+
 ## Nothing changes without your approval
 
 The assistant can read tickets freely, but it can only **propose** changes. You decide:

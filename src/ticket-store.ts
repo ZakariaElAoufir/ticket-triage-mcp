@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import * as z from "zod/v4";
 import { transaction } from "./database.js";
-import { ACTIONS, CATEGORIES, PRIORITIES, STATUSES } from "./vocabulary.js";
+import { ACTIONS, PRIORITIES, STATUSES } from "./vocabulary.js";
 
 export const ticketSchema = z.object({
   id: z.int(),
@@ -11,7 +11,7 @@ export const ticketSchema = z.object({
   requester: z.string(),
   createdAt: z.string(),
   status: z.enum(STATUSES),
-  category: z.enum(CATEGORIES).nullable(),
+  category: z.string().nullable(),
   priority: z.enum(PRIORITIES).nullable(),
   duplicateOf: z.int().nullable(),
   closedAt: z.string().nullable(),
@@ -50,13 +50,11 @@ export interface ActivityPage {
   entries: z.infer<typeof activitySchema>[];
 }
 
-export const classificationSchema = z.object({
-  id: z.int().positive().describe("Ticket number."),
-  category: z.enum(CATEGORIES),
-  priority: z.enum(PRIORITIES),
-});
-
-export type Classification = z.infer<typeof classificationSchema>;
+export interface Classification {
+  id: number;
+  category: string;
+  priority: (typeof PRIORITIES)[number];
+}
 
 export type Change =
   | { kind: "classify"; tickets: Classification[] }
@@ -126,6 +124,14 @@ export class TicketStore {
   get(id: number): Ticket | undefined {
     const row = this.db.prepare(`SELECT ${COLUMNS} FROM tickets WHERE id = ?`).get(id);
     return row && ticketSchema.parse(row);
+  }
+
+  /** Including categories that are no longer offered. */
+  categoriesInUse(): string[] {
+    const rows = this.db
+      .prepare("SELECT DISTINCT category FROM tickets WHERE category IS NOT NULL ORDER BY category")
+      .all();
+    return rows.map((row) => String(row.category));
   }
 
   /** Tickets merged into this one. */

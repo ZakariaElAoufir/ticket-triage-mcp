@@ -101,6 +101,34 @@ describe("ticket database", () => {
     expect(countByStatus()).toEqual({ new: 59, triaged: 40, merged: 1 });
   });
 
+  it("upgrades a database from version 4, keeping everything and accepting new categories", () => {
+    // How version 4 limited categories.
+    const limit =
+      "CHECK (category IN ('network', 'software', 'hardware', 'email', 'access', 'other'))";
+    db.exec(`
+      ALTER TABLE history DROP COLUMN previous_category;
+      ALTER TABLE history ADD COLUMN previous_category TEXT ${limit.replace("(category", "(previous_category")};
+      UPDATE tickets SET status = 'merged', duplicate_of = 50 WHERE id = 43;
+      INSERT INTO history (id, ticket_id, action, detail, created_at, undoes, previous_category) VALUES
+        (7, 43, 'merged', 'a', '', NULL, NULL), (9, 1, 'classified', 'b', '', 7, 'hardware');
+      PRAGMA user_version = 4;
+    `);
+    const content = () => [
+      db.prepare("SELECT * FROM tickets ORDER BY id").all(),
+      db
+        .prepare("SELECT id, ticket_id, action, detail, undoes, previous_category FROM history")
+        .all(),
+      db.prepare("SELECT * FROM sync").all(),
+    ];
+    const before = content();
+    expect(() => db.exec("UPDATE history SET previous_category = 'bug'")).toThrow(/constraint/i);
+    db.close();
+    db = openDatabase(path);
+    expect(content()).toEqual(before);
+    db.exec("UPDATE history SET previous_category = 'bug'; UPDATE tickets SET category = 'bug'");
+    expect(() => db.exec("DELETE FROM tickets WHERE id = 50")).toThrow(/constraint/i);
+  });
+
   it("never mixes the tickets of different sources", () => {
     expect(() => openDatabase(path, "acme/app")).toThrow("holds the sample tickets");
     const other = join(folder, "github.db");
@@ -127,7 +155,7 @@ describe("ticket database", () => {
     ["a duplicate of itself", "status = 'merged', duplicate_of = 43"],
     ["a duplicate of an unknown ticket", "status = 'merged', duplicate_of = 999"],
     ["triaged without a category", "status = 'triaged', priority = 'low'"],
-    ["an unknown category", "category = 'banana'"],
+    ["given an empty category", "category = ''"],
   ])("refuses a ticket that is %s", (_case, change) => {
     expect(() => db.exec(`UPDATE tickets SET ${change} WHERE id = 43`)).toThrow(/constraint/i);
   });
