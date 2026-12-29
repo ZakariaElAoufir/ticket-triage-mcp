@@ -121,7 +121,7 @@ export function createServer(
     {
       title: "Get a ticket",
       description:
-        "Read one ticket in full, with its history the tickets merged into it, and its complete description.",
+        "Read one ticket in full, with its history, the tickets merged into it, and its complete description.",
       inputSchema: z.object({ id: ticketId }),
       outputSchema: ticketDetailSchema,
       annotations: READ_ONLY,

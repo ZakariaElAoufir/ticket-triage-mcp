@@ -94,15 +94,28 @@ function PairReview(props: PairReviewProps) {
 function TicketCard({ ticket, position }: { ticket: Ticket; position: string }) {
   return (
     <article>
-      <p className="muted">
-        #{ticket.id} · {position}
-      </p>
-      <h2>{ticket.title}</h2>
-      <p>{ticket.description}</p>
-      <p className="muted">
-        {ticket.requester}, {new Date(ticket.createdAt).toLocaleString()}
-      </p>
+      <Expandable description={ticket.description}>
+        <span className="muted">
+          #{ticket.id} · {position}
+        </span>
+        <strong>{ticket.title}</strong>
+        <span className="muted">
+          {ticket.requester}, {new Date(ticket.createdAt).toLocaleString()}
+        </span>
+      </Expandable>
     </article>
+  );
+}
+
+/** Shows the essentials of a ticket. Clicking them reveals its description. */
+function Expandable({ description, children }: { description: string; children: ReactNode }) {
+  return (
+    <details>
+      <summary>
+        <span className="essentials">{children}</span>
+      </summary>
+      <p className="description">{description || "No description."}</p>
+    </details>
   );
 }
 
@@ -127,24 +140,24 @@ function ClassificationReview(props: { items: ClassifyItems; token: string; deci
           const { proposed } = row;
           return (
             <li key={ticket.id} className={row.kept ? "" : "skipped"}>
-              <label className="ticket">
+              <div className="ticket">
                 <input
                   type="checkbox"
+                  aria-label={`Classify ticket ${ticket.id}`}
                   checked={row.kept}
                   disabled={locked}
                   onChange={(event) => update(index, { kept: event.target.checked })}
                 />
-                <span>
+                <Expandable description={ticket.description}>
                   <strong>
                     #{ticket.id} {ticket.title}
                   </strong>
-                  <span>{ticket.description}</span>
                   <span className="muted">
                     Now:{" "}
                     {ticket.category ? `${ticket.category}, ${ticket.priority}` : "not classified"}
                   </span>
-                </span>
-              </label>
+                </Expandable>
+              </div>
               <Choice
                 label={`Category of ticket ${ticket.id}`}
                 options={CATEGORIES}
