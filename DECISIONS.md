@@ -26,7 +26,18 @@ The history panel has an Undo button that needs a confirmation. It uses the same
 as approvals, so the assistant cannot trigger it. Undoing never erases the original entry, and only
 the latest change of a ticket can be undone, so that it cannot overwrite a more recent decision.
 
-There is no "publish" step: approved changes stay in the local database, even for GitHub issues.
+## Publishing is a second, separate decision
+
+Approving saves a change on the user's computer. Sending it to GitHub, where others see it, takes a
+second click in a panel that says exactly what will happen. The assistant can show that panel but
+never receives the tokens it needs.
+
+The server compares the current decisions with what it last published, instead of replaying every
+change. A change undone before publishing is never sent, and one undone later is reversed. Each
+request is safe to repeat, so a publication cut off half-way can be tried again.
+
+Just before writing, the server reads the issue again and refuses if its text or state is not what the
+user saw. GitHub offers no way to lock an issue, so an edit in the instant between the two is possible.
 
 ## Classifications in one list, merges one by one
 
@@ -43,11 +54,12 @@ explained to the assistant. The database enforces the most important rules a sec
 Sample data needs no account, holds no personal data, and contains duplicates we planted, so
 detection can be measured. GitHub Issues came next: it is free, and anyone can try it.
 
-## GitHub issues are copied, and only read
+## GitHub issues are copied, and only read by default
 
 The server keeps a local copy of the issues, so search is instant, decisions have a place to live, and
 the tickets remain available when GitHub is not. After the first load it only asks for what changed.
-A single function contacts GitHub and it can only read, so no bug or trick can modify an issue.
+A single class contacts GitHub. It refuses to write unless the user turned publishing on, and a
+read-only token gives a second guarantee.
 
 Each repository has its own database file, and opening it for another one is refused.
 

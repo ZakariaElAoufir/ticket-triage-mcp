@@ -10,5 +10,13 @@ export type ProposalView =
   | { kind: "merge"; items: { duplicate: ListedTicket; original: ListedTicket; reason: string }[] }
   | { kind: "unmerge"; items: { duplicate: ListedTicket; original: ListedTicket }[] };
 
+/** Approved changes waiting to be sent to GitHub. */
+export interface PublicationView {
+  kind: "publish";
+  repository: string;
+  total: number;
+  items: { ticket: ListedTicket; steps: string[]; edited: boolean }[];
+}
+
 /** Everything the in-chat interface can display. */
-export type PanelView = ProposalView | ({ kind: "history" } & ActivityPage);
+export type PanelView = ProposalView | PublicationView | ({ kind: "history" } & ActivityPage);

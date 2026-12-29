@@ -10,13 +10,16 @@ import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ticketCategories } from "../src/categories.js";
 import { openDatabase } from "../src/database.js";
-import { GitHubSource, githubConfig } from "../src/github.js";
+import { GitHubSource } from "../src/github.js";
+import { GitHubClient, githubConfig } from "../src/github-client.js";
 import { type TicketPage, TicketStore } from "../src/ticket-store.js";
 import { RESOLVE_TOOL, TOKENS_META_KEY } from "../src/vocabulary.js";
 
 const CREATED = "2026-01-01T00:00:00Z";
 const issue = (number: number, change: Record<string, unknown> = {}) => ({
+  id: number + 1000,
   number,
+  labels: [],
   title: `Issue ${number}`,
   body: "It fails.",
   user: { login: "ada" },
@@ -68,7 +71,8 @@ describe("GitHub issues", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     store = new TicketStore(openDatabase(":memory:", "acme/app"));
-    source = new GitHubSource({ repository: "acme/app", token: "secret", apiUrl: url }, store);
+    const config = { repository: "acme/app", token: "secret", apiUrl: url, publish: false };
+    source = new GitHubSource(new GitHubClient(config), store);
   });
 
   it("loads open issues as new tickets, leaving pull requests out", async () => {
@@ -198,6 +202,7 @@ describe("GitHub settings", () => {
       repository: "acme/app.js",
       token: undefined,
       apiUrl: "https://api.github.com",
+      publish: false,
     });
   });
 

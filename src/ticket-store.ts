@@ -28,6 +28,12 @@ export type SyncedTicket = Pick<
   "id" | "title" | "description" | "requester" | "createdAt" | "closedAt"
 >;
 
+/** What GitHub was last told about a ticket. */
+export type Published = Pick<Ticket, "category" | "priority" | "duplicateOf"> & {
+  /** Labels added from here, unlike those that people added on GitHub. */
+  labels: string[];
+};
+
 export const historyEntrySchema = z.object({
   action: z.enum(ACTIONS),
   detail: z.string(),
@@ -93,8 +99,14 @@ const NOT_MIRRORED = `detail NOT LIKE '${RECEIVED} %' AND detail NOT LIKE '${REL
 const IS_UNDONE = "EXISTS (SELECT 1 FROM history AS later WHERE later.undoes = history.id)";
 /** The one change of a ticket that can be undone: its latest, leaving out undone ones. */
 const LATEST_CHANGE = `SELECT id FROM history
-  WHERE ticket_id = ? AND undoes IS NULL AND ${NOT_MIRRORED} AND NOT ${IS_UNDONE}
+  WHERE ticket_id = ? AND action <> 'published' AND undoes IS NULL AND ${NOT_MIRRORED} AND NOT ${IS_UNDONE}
   ORDER BY id DESC LIMIT 1`;
+
+// An issue that someone closed on GitHub is left alone, unless it was closed from here.
+const UNPUBLISHED = `FROM tickets LEFT JOIN published ON published.ticket_id = tickets.id
+  WHERE (tickets.category IS NOT published.category OR tickets.priority IS NOT published.priority
+    OR tickets.duplicate_of IS NOT published.duplicate_of)
+  AND (closed_at IS NULL OR published.duplicate_of IS NOT NULL)`;
 
 /** The tickets and the rules for changing them. All SQL about tickets lives here. */
 export class TicketStore {
@@ -184,20 +196,84 @@ export class TicketStore {
   /** Updates the copy of the GitHub issues. Classifications, merges and history stay as they are. */
   sync(tickets: SyncedTicket[], syncedAt: string, partial: boolean): void {
     transaction(this.db, () => {
+      const now = new Date().toISOString();
       const known = this.db.prepare("SELECT 1 FROM tickets WHERE id = ?");
       const save = this.db.prepare(`
         INSERT INTO tickets (id, title, description, requester, created_at, closed_at)
         VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET title = excluded.title, description = excluded.description,
-          requester = excluded.requester, closed_at = excluded.closed_at
+          requester = excluded.requester, closed_at = excluded.closed_at,
+          edited_at = CASE WHEN title = excluded.title AND description = excluded.description
+            THEN edited_at ELSE ? END
       `);
       for (const { id, title, description, requester, createdAt, closedAt } of tickets) {
         // An issue closed before it was ever loaded needs no triage.
         if (closedAt !== null && !known.get(id)) continue;
-        save.run(id, title, description, requester, createdAt, closedAt);
+        save.run(id, title, description, requester, createdAt, closedAt, now);
       }
       this.db.prepare("UPDATE sync SET synced_at = ?, partial = ?").run(syncedAt, Number(partial));
     });
+  }
+
+  /** Tickets whose decisions differ from what GitHub was last told, oldest first. */
+  unpublished(limit: number) {
+    const rows = this.db
+      .prepare(`SELECT tickets.id ${UNPUBLISHED} ORDER BY tickets.id LIMIT ?`)
+      .all(limit);
+    return {
+      total: Number(this.db.prepare(`SELECT count(*) AS total ${UNPUBLISHED}`).get()?.total),
+      tickets: rows.map((row) => {
+        const ticket = this.require(Number(row.id));
+        return {
+          ticket,
+          published: this.published(ticket.id),
+          edited: this.editedSinceDecision(ticket),
+        };
+      }),
+    };
+  }
+
+  published(id: number): Published {
+    const row = this.db
+      .prepare(
+        "SELECT category, priority, duplicate_of AS duplicateOf, labels FROM published WHERE ticket_id = ?",
+      )
+      .get(id);
+    if (!row) return { category: null, priority: null, duplicateOf: null, labels: [] };
+    return { ...row, labels: JSON.parse(String(row.labels)) } as Published;
+  }
+
+  /** Remembers the labels added from here, before the rest is published. */
+  saveLabels(id: number, labels: string[]): void {
+    this.db
+      .prepare(
+        `INSERT INTO published (ticket_id, labels) VALUES (?, ?)
+         ON CONFLICT (ticket_id) DO UPDATE SET labels = excluded.labels`,
+      )
+      .run(id, JSON.stringify(labels));
+  }
+
+  markPublished(id: number, published: Published, detail: string): void {
+    transaction(this.db, () => {
+      this.saveLabels(id, published.labels);
+      this.db
+        .prepare(
+          "UPDATE published SET category = ?, priority = ?, duplicate_of = ? WHERE ticket_id = ?",
+        )
+        .run(published.category, published.priority, published.duplicateOf, id);
+      this.record(id, "published", detail, "the review panel");
+    });
+  }
+
+  private editedSinceDecision(ticket: Ticket): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT max(edited_at) > (
+           SELECT max(created_at) FROM history WHERE ticket_id = ? AND action <> 'published'
+         ) AS edited FROM tickets WHERE id IN (?, ?)`,
+      )
+      .get(ticket.id, ticket.id, ticket.duplicateOf);
+    return row?.edited === 1;
   }
 
   /** Checks that a change is allowed, without making it. Returns the tickets it involves. */

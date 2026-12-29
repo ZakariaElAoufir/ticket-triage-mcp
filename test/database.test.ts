@@ -5,7 +5,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase, resetDatabase } from "../src/database.js";
 
-const BEFORE_VERSION_4 = "ALTER TABLE tickets DROP COLUMN closed_at; DROP TABLE sync;";
+const BEFORE_VERSION_6 = "ALTER TABLE tickets DROP COLUMN edited_at; DROP TABLE published;";
+const BEFORE_VERSION_4 = `${BEFORE_VERSION_6} ALTER TABLE tickets DROP COLUMN closed_at; DROP TABLE sync;`;
 
 describe("ticket database", () => {
   let folder: string;
@@ -111,6 +112,7 @@ describe("ticket database", () => {
       UPDATE tickets SET status = 'merged', duplicate_of = 50 WHERE id = 43;
       INSERT INTO history (id, ticket_id, action, detail, created_at, undoes, previous_category) VALUES
         (7, 43, 'merged', 'a', '', NULL, NULL), (9, 1, 'classified', 'b', '', 7, 'hardware');
+      ${BEFORE_VERSION_6}
       PRAGMA user_version = 4;
     `);
     const content = () => [
@@ -124,7 +126,7 @@ describe("ticket database", () => {
     expect(() => db.exec("UPDATE history SET previous_category = 'bug'")).toThrow(/constraint/i);
     db.close();
     db = openDatabase(path);
-    expect(content()).toEqual(before);
+    expect(content()).toMatchObject(before);
     db.exec("UPDATE history SET previous_category = 'bug'; UPDATE tickets SET category = 'bug'");
     expect(() => db.exec("DELETE FROM tickets WHERE id = 50")).toThrow(/constraint/i);
   });

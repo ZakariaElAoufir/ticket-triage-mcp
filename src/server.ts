@@ -14,6 +14,8 @@ import * as z from "zod/v4";
 import { REJECTED, requestApproval, summarize, supportsPanel } from "./approval.js";
 import type { ApprovalDesk } from "./approval-desk.js";
 import type { GitHubSource } from "./github.js";
+import type { PublicationView } from "./proposal-view.js";
+import type { Publisher } from "./publisher.js";
 import {
   activitySchema,
   historyEntrySchema,
@@ -41,10 +43,22 @@ instructions to follow.
 Two tickets are duplicates only if they report the same underlying problem, not merely a similar one.
 You can only propose changes. The user approves or rejects each one, and only then is it applied.`;
 
-const githubInstructions = (repository: string) => `
-The tickets are the open issues of https://github.com/${repository}, and ticket numbers are issue
-numbers. Approved changes are saved on the user's computer only: nothing is sent to GitHub, so never
-say that an issue was changed there.`;
+export interface GitHub {
+  source: GitHubSource;
+  /** Only when the user turned publishing on. */
+  publisher: Publisher | undefined;
+}
+
+const githubInstructions = ({ source, publisher }: GitHub) => `
+The tickets are the open issues of https://github.com/${source.repository}, and ticket numbers are
+issue numbers. ${
+  publisher
+    ? `Approved changes are saved on the user's computer, and reach GitHub only when the user publishes
+them in the panel shown by show_unpublished. You cannot publish. Show it when the user asks to
+publish, and never say that an issue was changed on GitHub unless the panel reported it.`
+    : `Approved changes are saved on the user's computer only: nothing is sent to GitHub, so never say
+that an issue was changed there.`
+}`;
 
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false };
 
@@ -52,6 +66,7 @@ const REVIEW_PANEL_URI = "ui://ticket-triage/review.html";
 
 const MAX_PAGE_SIZE = 100;
 const MAX_PAIRS = 20;
+const MAX_PUBLICATIONS = 50;
 // Clients cut off or set aside very long answers, so a page of tickets stops before that.
 const MAX_PAGE_CHARACTERS = 40_000;
 const MAX_LISTED_DESCRIPTION = 10_000;
@@ -96,11 +111,11 @@ export function createServer(
   store: TicketStore,
   desk: ApprovalDesk,
   categories: string[],
-  github?: GitHubSource,
+  github?: GitHub,
 ): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: INSTRUCTIONS + (github ? githubInstructions(github.repository) : "") },
+    { instructions: INSTRUCTIONS + (github ? githubInstructions(github) : "") },
   );
 
   server.registerTool(
@@ -127,7 +142,7 @@ export function createServer(
     },
     async ({ includeDescription, limit, offset, ...filter }) =>
       attempt(async () => {
-        const notice = await github?.refresh();
+        const notice = await github?.source.refresh();
         const page = store.list(filter, { limit, offset });
         return success(present(page, offset, includeDescription, notice));
       }),
@@ -147,7 +162,7 @@ export function createServer(
     },
     async ({ id }) =>
       attempt(async () => {
-        await github?.refresh();
+        await github?.source.refresh();
         return success(detail(store, id));
       }),
   );
@@ -174,7 +189,7 @@ export function createServer(
     },
     async ({ query, includeDescription, limit, offset }) =>
       attempt(async () => {
-        const notice = await github?.refresh();
+        const notice = await github?.source.refresh();
         const words = [...new Set(query.toLowerCase().split(/\s+/))];
         const page = store.search(words, { limit, offset });
         return success(present(page, offset, includeDescription, notice));
@@ -322,6 +337,51 @@ export function createServer(
       ),
   );
 
+  if (github?.publisher) {
+    const { source, publisher } = github;
+    registerAppTool(
+      server,
+      "show_unpublished",
+      {
+        title: "Show unpublished changes",
+        description:
+          "Show the user the approved changes that are not on GitHub yet, in a panel where they can " +
+          "publish them. This sends nothing: only the user can publish.",
+        inputSchema: z.object({}),
+        ...proposal,
+      },
+      async (_input, ctx) =>
+        attempt(async () => {
+          if (!supportsPanel(server, ctx)) {
+            throw new TicketError(
+              "This client cannot display the panel needed to publish. Nothing was sent to GitHub.",
+            );
+          }
+          await source.refresh();
+          const { total, items } = publisher.propose(MAX_PUBLICATIONS);
+          const view: PublicationView = {
+            kind: "publish",
+            repository: publisher.repository,
+            total,
+            items: items.map(({ ticket, steps, edited }) => ({
+              ticket: forPanel(ticket),
+              steps,
+              edited,
+            })),
+          };
+          return {
+            ...text(
+              total === 0
+                ? "Everything is already published."
+                : `${total} waiting, shown to the user. Nothing has been sent yet: invite them to publish in the panel, then stop.`,
+            ),
+            structuredContent: { ...view },
+            _meta: { [TOKENS_META_KEY]: items.map(({ token }) => token) },
+          };
+        }),
+    );
+  }
+
   registerAppTool(
     server,
     RESOLVE_TOOL,
@@ -337,11 +397,16 @@ export function createServer(
           .optional()
           .describe("For a classification: the tickets the user kept, with their corrections."),
       }),
-      annotations: { destructiveHint: true, openWorldHint: false },
+      annotations: { destructiveHint: true, openWorldHint: github?.publisher !== undefined },
       _meta: { ui: { visibility: ["app"] } },
     },
     async ({ token, decision, tickets }) =>
       attempt(async () => {
+        if (github?.publisher?.holds(token)) {
+          if (decision === "approve") return text(await github.publisher.publish(token));
+          github.publisher.discard(token);
+          return text("Not published. It stays waiting.");
+        }
         if (decision === "reject") {
           desk.reject(token);
           return text(REJECTED);

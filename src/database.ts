@@ -5,7 +5,7 @@ import * as z from "zod/v4";
 import { ACTIONS, PRIORITIES, STATUSES } from "./vocabulary.js";
 
 const SAMPLE_TICKETS = new URL("../data/tickets.json", import.meta.url);
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const HOUR_MS = 3_600_000;
 
 const sampleTicketsSchema = z.array(
@@ -34,6 +34,8 @@ const TICKETS_TABLE = `
     priority TEXT CHECK (priority IN (${sqlList(PRIORITIES)})),
     duplicate_of INTEGER REFERENCES tickets (id),
     closed_at TEXT,
+    -- When its text was last seen to change on GitHub.
+    edited_at TEXT,
     -- A merged ticket always points to its original, and only a merged ticket does.
     CHECK ((status = 'merged') = (duplicate_of IS NOT NULL)),
     CHECK (duplicate_of <> id),
@@ -47,6 +49,17 @@ const SYNC_TABLE = `
     repository TEXT NOT NULL,
     synced_at TEXT,
     partial INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+`;
+
+// What GitHub was last told about each ticket. `labels` lists those added from here, as JSON.
+const PUBLISHED_TABLE = `
+  CREATE TABLE published (
+    ticket_id INTEGER PRIMARY KEY REFERENCES tickets (id),
+    category TEXT,
+    priority TEXT,
+    duplicate_of INTEGER REFERENCES tickets (id),
+    labels TEXT NOT NULL DEFAULT '[]'
   ) STRICT;
 `;
 
@@ -89,8 +102,8 @@ const UPGRADE_FROM_2 = `
   WHERE detail LIKE 'separated from %';
 `;
 
-// Until version 4, the tables only accepted a fixed list of categories. SQLite cannot remove such a
-// rule, so the tables are created again and filled with the same rows.
+// Earlier versions only accepted a fixed list of categories, and fewer actions. SQLite cannot change
+// such a rule, so the tables are created again and filled with the same rows.
 const TICKET_COLUMNS =
   "id, title, description, requester, created_at, status, category, priority, duplicate_of, closed_at";
 const HISTORY_COLUMNS =
@@ -131,6 +144,7 @@ function createTables(db: DatabaseSync): void {
   db.exec(TICKETS_TABLE);
   db.exec(HISTORY_TABLE);
   db.exec(SYNC_TABLE);
+  db.exec(PUBLISHED_TABLE);
 }
 
 function seed(db: DatabaseSync): void {
@@ -172,6 +186,7 @@ function prepareSchema(db: DatabaseSync, repository: string | undefined): void {
       db.exec(SYNC_TABLE);
     }
     recreateTables(db);
+    db.exec(PUBLISHED_TABLE);
   }
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
@@ -213,7 +228,7 @@ export function openDatabase(path = process.env.TICKET_DB_PATH, repository?: str
 /** Discards every change and restores the sample tickets. */
 export function resetDatabase(db: DatabaseSync): void {
   transaction(db, () => {
-    db.exec("DROP TABLE history; DROP TABLE tickets; DROP TABLE sync;");
+    db.exec("DROP TABLE published; DROP TABLE history; DROP TABLE tickets; DROP TABLE sync;");
     createTables(db);
     seed(db);
   });

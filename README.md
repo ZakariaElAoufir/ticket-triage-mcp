@@ -57,7 +57,8 @@ For a private repository, create a
 with read-only access to its issues. A public repository needs no token, but GitHub then allows only
 60 requests an hour.
 
-- **Nothing is written to GitHub.** Approved classifications and merges are saved on your computer.
+- **Nothing is written to GitHub** unless you turn on [publishing](#publish-to-github). Approved
+  classifications and merges are saved on your computer.
 - **The list stays up to date.** Changes made on GitHub are read at most once a minute.
 - **Issues are copied** to a local file named after the repository. The ones the assistant reads are
   also sent to the AI model you use.
@@ -65,6 +66,29 @@ with read-only access to its issues. A public repository needs no token, but Git
   when some are missing.
 - **Hidden text is removed**, such as HTML comments, because it could give the assistant orders that
   you would not see on GitHub.
+
+## Publish to GitHub
+
+Publishing is off by default. To turn it on, use a token with **write** access to the issues of that
+one repository, and add this to the `env` block:
+
+```json
+"TICKET_GITHUB_PUBLISH": "true"
+```
+
+Then ask "show me the unpublished changes". A panel lists what is waiting and what each change will do.
+Nothing is sent until you click **Publish**, and what you leave out stays waiting.
+
+| Approved here  | Published on GitHub                                                       |
+| -------------- | ------------------------------------------------------------------------- |
+| Classification | Adds the category and the priority as labels, such as `priority: high`    |
+| Merge          | Closes the issue as a duplicate, linked to the original                   |
+| Undo           | Removes the labels it added, or reopens the issue, once you publish again |
+
+- **An issue edited or closed in the meantime is not touched.** You are asked to look at it again.
+- **Labels that people added are never removed.**
+- **GitHub may notify people**, and undoing does not take a notification back.
+- Publishing needs a client that supports MCP Apps.
 
 ## Choose your categories
 
@@ -106,6 +130,7 @@ added to the history: nothing is erased.
 | `propose_classification` | Propose categories and priorities                            |
 | `propose_merges`         | Propose merging duplicates into their originals              |
 | `propose_unmerge`        | Propose undoing a merge                                      |
+| `show_unpublished`       | Show what is waiting to be published, when publishing is on  |
 
 One more tool, `resolve_proposal`, applies your decision. It is reserved for the review panel and
 needs a single-use token that the assistant never receives.

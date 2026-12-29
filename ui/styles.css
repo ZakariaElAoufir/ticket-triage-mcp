@@ -158,11 +158,23 @@ input[type="checkbox"] {
   }
 }
 
+.publications {
+  margin-top: 12px;
+}
+
+.publications li {
+  grid-template-columns: 1fr;
+}
+
 .decision {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
+}
+
+.publications + .decision {
+  align-items: center;
 }
 
 button,
