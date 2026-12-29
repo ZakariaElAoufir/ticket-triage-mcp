@@ -56,6 +56,39 @@ describe("ticket database", () => {
     expect(db.prepare("SELECT count(*) AS total FROM history").get()?.total).toBe(0);
   });
 
+  it("upgrades a database from version 2, so its earlier changes can be undone", () => {
+    db.exec(`
+      DROP TABLE history;
+      CREATE TABLE history (
+        id INTEGER PRIMARY KEY,
+        ticket_id INTEGER NOT NULL REFERENCES tickets (id),
+        action TEXT NOT NULL CHECK (action IN ('classified', 'merged', 'unmerged')),
+        detail TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX history_by_ticket ON history (ticket_id);
+      INSERT INTO history (ticket_id, action, detail, created_at) VALUES
+        (1, 'classified', 'hardware, medium -> network, high (approved in a form)', ''),
+        (41, 'classified', 'unclassified -> network, high (approved in a form)', ''),
+        (47, 'merged', 'merged into ticket 41 (approved in a form)', ''),
+        (41, 'merged', 'received duplicate ticket 47 (approved in a form)', ''),
+        (47, 'unmerged', 'separated from ticket 41 (approved in a form)', ''),
+        (41, 'unmerged', 'released ticket 47 (approved in a form)', '');
+      PRAGMA user_version = 2;
+    `);
+    db.close();
+    db = openDatabase(path);
+    const rows = db.prepare("SELECT previous_category, previous_priority, undoes FROM history");
+    expect(rows.all().map((row) => Object.values(row))).toEqual([
+      ["hardware", "medium", null],
+      [null, null, null],
+      [null, null, null],
+      [null, null, null],
+      [null, null, 3],
+      [null, null, null],
+    ]);
+  });
+
   it("refuses a database from a newer version", () => {
     db.exec("PRAGMA user_version = 99");
     expect(() => openDatabase(path)).toThrow(/unsupported/i);

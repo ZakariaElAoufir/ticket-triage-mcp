@@ -38,9 +38,8 @@ export async function requestApproval(
   const answered = ctx.mcpReq.requestState<string>();
   if (answered) return applyAnswers(desk, answered.split(","), ctx);
 
-  const capabilities = clientCapabilities(server, ctx);
-  const canShowInterface = getUiCapability(capabilities)?.mimeTypes?.includes(RESOURCE_MIME_TYPE);
-  const canShowForm = supportsForms(capabilities);
+  const canShowInterface = supportsPanel(server, ctx);
+  const canShowForm = supportsForms(clientCapabilities(server, ctx));
   if (!canShowInterface && !canShowForm) {
     throw new TicketError(
       "This client cannot ask the user for approval, so tickets are read-only here. Nothing was changed.",
@@ -106,6 +105,8 @@ export function summarize(change: Change): string {
       return `Approved. Ticket ${change.duplicateId} is merged into ticket ${change.originalId}.`;
     case "unmerge":
       return `Approved. Ticket ${change.id} is separated from its original.`;
+    case "undo":
+      return `Undone. Ticket ${change.ticketId} is back to how it was before that change.`;
   }
 }
 
@@ -139,6 +140,11 @@ const quote = (ticket: Ticket) =>
 function oneLine(text: string, maxLength: number): string {
   const line = text.replace(/[\s\p{C}]+/gu, " ").trim();
   return line.length > maxLength ? `${line.slice(0, maxLength - 1)}…` : line;
+}
+
+export function supportsPanel(server: McpServer, ctx: ServerContext): boolean {
+  const ui = getUiCapability(clientCapabilities(server, ctx));
+  return ui?.mimeTypes?.includes(RESOURCE_MIME_TYPE) ?? false;
 }
 
 function clientCapabilities(server: McpServer, ctx: ServerContext): ClientCapabilities | undefined {

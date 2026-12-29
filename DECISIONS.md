@@ -20,6 +20,15 @@ changes a ticket: it proposes, and the user decides through a separate channel.
 
 Merged tickets are linked to the original and never deleted, so a mistake can be undone.
 
+## Undo is a new entry, reserved for the user
+
+The history panel has an Undo button that needs a confirmation. It uses the same single-use tokens
+as approvals, so the assistant cannot trigger it. Undoing never erases the original entry, and only
+the latest change of a ticket can be undone, so that it cannot overwrite a more recent decision.
+
+There is no separate "publish" step yet, because the local database is the only destination. It will
+come with GitHub Issues: approved changes will wait locally until the user publishes them.
+
 ## Classifications in one list, merges one by one
 
 Approving 60 classifications separately would push people to click without reading. A wrong merge can

@@ -11,7 +11,9 @@ export function ReviewPanel() {
   if (connectionFailed) return <p>This panel could not connect. Ask the assistant to try again.</p>;
   if (problem) return <p>{problem}</p>;
   if (!view) return <p className="muted">Loading…</p>;
-  if (view.kind === "history") return <HistoryList {...view} />;
+  if (view.kind === "history") {
+    return <HistoryList {...view} tokens={tokens} decide={decide} />;
+  }
   if (tokens.length === 0) {
     return <p>This proposal can no longer be approved. Ask the assistant to propose it again.</p>;
   }

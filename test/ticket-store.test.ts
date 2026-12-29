@@ -115,6 +115,66 @@ describe("changing tickets", () => {
     });
   });
 
+  describe("undo", () => {
+    const entries = () => store.activity(undefined, { limit: 100, offset: 0 }).entries;
+    const undoable = () => entries().filter((entry) => entry.undoable);
+    const undo = ({ id, ticketId }: { id: number; ticketId: number }) =>
+      apply({ kind: "undo", entryId: id, ticketId });
+    const undoLatest = () => {
+      const [entry] = undoable();
+      if (!entry) throw new Error("Nothing to undo");
+      undo(entry);
+    };
+
+    it("goes back one classification at a time, and keeps every entry", () => {
+      const before = store.get(41);
+      classify([network(41)]);
+      const first = store.get(41);
+      classify([{ ...network(41), priority: "low" }]);
+
+      undoLatest();
+      expect(store.get(41)).toEqual(first);
+      undoLatest();
+      expect(store.get(41)).toEqual(before);
+      expect(undoable()).toEqual([]);
+      expect(details(41)).toEqual([
+        "unclassified -> network, high",
+        "network, high -> network, low",
+        "undone, back to network, high",
+        "undone, back to unclassified",
+      ]);
+      expect(entries().map((entry) => entry.undone)).toEqual([false, false, true, true]);
+    });
+
+    it("separates a merge, then lets the classification before it be undone", () => {
+      classify([network(47)]);
+      merge(47, 41);
+      expect(undoable().map(({ action }) => action)).toEqual(["merged"]);
+      undoLatest();
+      expect(store.get(47)).toMatchObject({ status: "triaged", duplicateOf: null });
+      undoLatest();
+      expect(store.get(47)?.status).toBe("new");
+    });
+
+    it("counts a merge separated on the assistant's proposal as undone", () => {
+      merge(47, 41);
+      unmerge(47);
+      expect(undoable()).toEqual([]);
+    });
+
+    it("refuses an earlier change, one already undone, and one of another ticket", () => {
+      classify([network(41)]);
+      classify([{ ...network(41), priority: "low" }]);
+      const [latest, earlier] = entries();
+      if (!latest || !earlier) throw new Error("Expected two entries");
+      expect(() => undo(earlier)).toThrow("a later one must be undone first");
+      expect(() => undo({ ...latest, ticketId: 47 })).toThrow("ticket 47");
+      undo(latest);
+      expect(() => undo(latest)).toThrow("already undone");
+      expect(store.get(41)?.priority).toBe("high");
+    });
+  });
+
   it("previews a change without making it", () => {
     const before = store.preview({ kind: "merge", duplicateId: 47, originalId: 41 });
     expect(before.map((ticket) => ticket.id)).toEqual([47, 41]);

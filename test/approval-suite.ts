@@ -130,6 +130,24 @@ export function describeApproval(mode: "auto" | "legacy"): void {
         expect(await get(47)).toMatchObject({ status: "new", duplicateOf: null });
       });
 
+      it("undoes a change from the history, once and only with the panel's token", async () => {
+        const [merge] = tokensOf(await call("propose_merges", PAIRS));
+        await call(RESOLVE_TOOL, { token: merge, decision: "approve" });
+
+        const shown = await call("list_history", {});
+        const [undo] = tokensOf(shown);
+        const { _meta, ...visible } = shown;
+        expect(undo).toBeTruthy();
+        expect(JSON.stringify(visible)).not.toContain(undo);
+        expect((await get(47)).duplicateOf).toBe(41);
+
+        await call(RESOLVE_TOOL, { token: undo, decision: "approve" });
+        expect(await get(47)).toMatchObject({ status: "new", duplicateOf: null });
+        const again = await call(RESOLVE_TOOL, { token: undo, decision: "approve" });
+        expect(again.isError).toBe(true);
+        expect(tokensOf(await call("list_history", {}))).toEqual(["", ""]);
+      });
+
       it("never shows the token to the assistant", async () => {
         const { _meta, ...visible } = await call("propose_merges", PAIRS);
         const tokens = _meta?.[TOKENS_META_KEY] as string[];

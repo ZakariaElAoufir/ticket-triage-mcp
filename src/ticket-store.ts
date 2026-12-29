@@ -27,7 +27,13 @@ export const historyEntrySchema = z.object({
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;
 
 /** One change as the user approved it: a merge is one activity, though both tickets record it. */
-export const activitySchema = historyEntrySchema.extend({ ticketId: z.int(), title: z.string() });
+export const activitySchema = historyEntrySchema.extend({
+  id: z.int(),
+  ticketId: z.int(),
+  title: z.string(),
+  undone: z.boolean().describe("Whether this change was undone later."),
+  undoable: z.boolean().describe("Whether the user can undo it now, in the panel."),
+});
 
 export interface ActivityPage {
   total: number;
@@ -45,7 +51,8 @@ export type Classification = z.infer<typeof classificationSchema>;
 export type Change =
   | { kind: "classify"; tickets: Classification[] }
   | { kind: "merge"; duplicateId: number; originalId: number }
-  | { kind: "unmerge"; id: number };
+  | { kind: "unmerge"; id: number }
+  | { kind: "undo"; entryId: number; ticketId: number };
 
 /** A request that breaks a rule. The message is meant for the assistant. */
 export class TicketError extends Error {}
@@ -73,6 +80,13 @@ const COLUMNS = `id, title, description, requester, created_at AS createdAt, sta
 // How the original ticket records a merge or its undoing. The duplicate has its own entry.
 const RECEIVED = "received duplicate ticket";
 const RELEASED = "released ticket";
+const NOT_MIRRORED = `detail NOT LIKE '${RECEIVED} %' AND detail NOT LIKE '${RELEASED} %'`;
+
+const IS_UNDONE = "EXISTS (SELECT 1 FROM history AS later WHERE later.undoes = history.id)";
+/** The one change of a ticket that can be undone: its latest, leaving out undone ones. */
+const LATEST_CHANGE = `SELECT id FROM history
+  WHERE ticket_id = ? AND undoes IS NULL AND ${NOT_MIRRORED} AND NOT ${IS_UNDONE}
+  ORDER BY id DESC LIMIT 1`;
 
 /** The tickets and the rules for changing them. All SQL about tickets lives here. */
 export class TicketStore {
@@ -126,18 +140,24 @@ export class TicketStore {
   /** Changes made to all tickets, newest first. */
   activity(since: string | undefined, { limit, offset }: Page): ActivityPage {
     const from = `FROM history JOIN tickets ON tickets.id = history.ticket_id
-      WHERE detail NOT LIKE '${RECEIVED} %' AND detail NOT LIKE '${RELEASED} %'
-        AND history.created_at >= ?`;
+      WHERE ${NOT_MIRRORED} AND history.created_at >= ?`;
     const start = since === undefined ? "" : new Date(since).toISOString();
     const rows = this.db
       .prepare(
-        `SELECT ticket_id AS ticketId, title, action, detail, history.created_at AS createdAt
+        `SELECT history.id, ticket_id AS ticketId, title, action, detail,
+         history.created_at AS createdAt, ${IS_UNDONE} AS undone
          ${from} ORDER BY history.id DESC LIMIT ? OFFSET ?`,
       )
       .all(start, limit, offset);
     return {
       total: Number(this.db.prepare(`SELECT count(*) AS total ${from}`).get(start)?.total),
-      entries: z.array(activitySchema).parse(rows),
+      entries: rows.map((row) =>
+        activitySchema.parse({
+          ...row,
+          undone: row.undone === 1,
+          undoable: row.id === this.latestChange(Number(row.ticketId)),
+        }),
+      ),
     };
   }
 
@@ -161,7 +181,7 @@ export class TicketStore {
     transaction(this.db, () => {
       for (const ticket of before) {
         if (!isDeepStrictEqual(this.get(ticket.id), ticket)) {
-          throw new TicketError(`Ticket ${ticket.id} has changed since this was proposed.`);
+          throw new TicketError(`Ticket ${ticket.id} has changed since this was shown.`);
         }
       }
       this.perform(change, approvedIn);
@@ -200,7 +220,14 @@ export class TicketStore {
         const ticket = this.require(change.id);
         return ticket.duplicateOf === null ? [ticket] : [ticket, this.require(ticket.duplicateOf)];
       }
+      case "undo":
+        return [this.require(change.ticketId)];
     }
+  }
+
+  private latestChange(ticketId: number): number | undefined {
+    const row = this.db.prepare(LATEST_CHANGE).get(ticketId);
+    return row && Number(row.id);
   }
 
   private perform(change: Change, approvedIn: string): void {
@@ -213,6 +240,9 @@ export class TicketStore {
         break;
       case "unmerge":
         this.unmerge(change.id, approvedIn);
+        break;
+      case "undo":
+        this.undo(change.entryId, change.ticketId, approvedIn);
         break;
     }
   }
@@ -231,7 +261,9 @@ export class TicketStore {
         .prepare("UPDATE tickets SET status = 'triaged', category = ?, priority = ? WHERE id = ?")
         .run(category, priority, id);
       const before = ticket.category ? `${ticket.category}, ${ticket.priority}` : "unclassified";
-      this.record(id, "classified", `${before} -> ${category}, ${priority}`, approvedIn);
+      this.record(id, "classified", `${before} -> ${category}, ${priority}`, approvedIn, {
+        previous: ticket,
+      });
     }
   }
 
@@ -272,11 +304,42 @@ export class TicketStore {
     const ticket = this.require(id);
     if (ticket.duplicateOf === null) throw new TicketError(`Ticket ${id} is not merged.`);
 
+    const undoes = this.latestChange(id);
     this.db
       .prepare("UPDATE tickets SET status = ?, duplicate_of = NULL WHERE id = ?")
       .run(ticket.category ? "triaged" : "new", id);
-    this.record(id, "unmerged", `separated from ticket ${ticket.duplicateOf}`, approvedIn);
+    this.record(id, "unmerged", `separated from ticket ${ticket.duplicateOf}`, approvedIn, {
+      undoes,
+    });
     this.record(ticket.duplicateOf, "unmerged", `${RELEASED} ${id}`, approvedIn);
+  }
+
+  /** Reverses the latest change of a ticket and records it: the original entry stays. */
+  private undo(entryId: number, ticketId: number, approvedIn: string): void {
+    if (this.latestChange(ticketId) !== entryId) {
+      throw new TicketError(
+        `This change to ticket ${ticketId} was already undone, or a later one must be undone first.`,
+      );
+    }
+    const ticket = this.require(ticketId);
+    if (ticket.duplicateOf !== null) {
+      this.unmerge(ticketId, approvedIn);
+      return;
+    }
+
+    const previous = this.db
+      .prepare("SELECT previous_category, previous_priority FROM history WHERE id = ?")
+      .get(entryId);
+    const category = previous?.previous_category ?? null;
+    const priority = previous?.previous_priority ?? null;
+    this.db
+      .prepare("UPDATE tickets SET status = ?, category = ?, priority = ? WHERE id = ?")
+      .run(category ? "triaged" : "new", category, priority, ticketId);
+    const restored = category ? `${category}, ${priority}` : "unclassified";
+    this.record(ticketId, "classified", `undone, back to ${restored}`, approvedIn, {
+      previous: ticket,
+      undoes: entryId,
+    });
   }
 
   private record(
@@ -284,10 +347,23 @@ export class TicketStore {
     action: HistoryEntry["action"],
     detail: string,
     approvedIn: string,
+    { previous, undoes }: { previous?: Ticket; undoes?: number | undefined } = {},
   ): void {
     this.db
-      .prepare("INSERT INTO history (ticket_id, action, detail, created_at) VALUES (?, ?, ?, ?)")
-      .run(ticketId, action, `${detail} (approved in ${approvedIn})`, new Date().toISOString());
+      .prepare(
+        `INSERT INTO history
+         (ticket_id, action, detail, created_at, previous_category, previous_priority, undoes)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        ticketId,
+        action,
+        `${detail} (approved in ${approvedIn})`,
+        new Date().toISOString(),
+        previous?.category ?? null,
+        previous?.priority ?? null,
+        undoes ?? null,
+      );
   }
 
   private page(

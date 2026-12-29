@@ -54,7 +54,9 @@ The assistant can read tickets freely, but it can only **propose** changes. You 
 | Neither                      | You cannot: tickets are read-only                                  |
 
 Classifications are approved as one list, merges one pair at a time. Every change is recorded in the
-ticket's history, and a merge can be undone. Ask "show me the history" to see all changes at once.
+ticket's history, and a merge can be undone. Ask "show me the history" to see
+all changes at once. In the panel you can search them and undo any ticket's latest change. An undo is
+added to the history: nothing is erased.
 
 | Tool                     | What it does                                                 |
 | ------------------------ | ------------------------------------------------------------ |

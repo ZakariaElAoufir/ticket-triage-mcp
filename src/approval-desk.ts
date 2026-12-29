@@ -54,7 +54,7 @@ export class ApprovalDesk {
   private take(token: string): Proposal {
     const proposal = this.pending.get(token);
     if (!proposal) {
-      throw new TicketError("This proposal is no longer open. Ask the assistant to propose again.");
+      throw new TicketError("This is no longer open. Ask the assistant to show it again.");
     }
     this.pending.delete(token);
     return proposal;

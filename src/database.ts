@@ -8,7 +8,7 @@ export const ACTIONS = ["classified", "merged", "unmerged"] as const;
 
 const DEFAULT_PATH = fileURLToPath(new URL("../tickets.db", import.meta.url));
 const SAMPLE_TICKETS = new URL("../data/tickets.json", import.meta.url);
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const HOUR_MS = 3_600_000;
 
 const sampleTicketsSchema = z.array(
@@ -43,15 +43,43 @@ const TICKETS_TABLE = `
   ) STRICT;
 `;
 
+// What is needed to undo a change, and to know that it was undone.
+const UNDO_COLUMNS = [
+  `previous_category TEXT CHECK (previous_category IN (${sqlList(CATEGORIES)}))`,
+  `previous_priority TEXT CHECK (previous_priority IN (${sqlList(PRIORITIES)}))`,
+  "undoes INTEGER REFERENCES history (id)",
+];
+const UNDO_INDEX = "CREATE INDEX history_by_undone ON history (undoes);";
+
 const HISTORY_TABLE = `
   CREATE TABLE history (
     id INTEGER PRIMARY KEY,
     ticket_id INTEGER NOT NULL REFERENCES tickets (id),
     action TEXT NOT NULL CHECK (action IN (${sqlList(ACTIONS)})),
     detail TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    ${UNDO_COLUMNS.join(",\n    ")}
   ) STRICT;
   CREATE INDEX history_by_ticket ON history (ticket_id);
+  ${UNDO_INDEX}
+`;
+
+// Version 2 only kept the previous classification and the undone merge in the text of the entry.
+const UPGRADE_FROM_2 = `
+  ${UNDO_COLUMNS.map((column) => `ALTER TABLE history ADD COLUMN ${column};`).join("\n  ")}
+  ${UNDO_INDEX}
+  UPDATE history SET
+    previous_category = substr(detail, 1, instr(detail, ', ') - 1),
+    previous_priority = substr(
+      detail, instr(detail, ', ') + 2, instr(detail, ' -> ') - instr(detail, ', ') - 2
+    )
+  WHERE action = 'classified' AND detail NOT LIKE 'unclassified -> %';
+  UPDATE history SET undoes = (
+    SELECT max(merge.id) FROM history AS merge
+    WHERE merge.ticket_id = history.ticket_id AND merge.id < history.id
+      AND merge.detail LIKE 'merged into %'
+  )
+  WHERE detail LIKE 'separated from %';
 `;
 
 /** Runs `work` atomically, holding the write lock so two running servers cannot interleave. */
@@ -93,17 +121,16 @@ function createAndSeed(db: DatabaseSync): void {
       ticket.priority ?? null,
     );
   }
-  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
 /** Creates the database, or upgrades one made by an earlier version without losing its data. */
 function prepareSchema(db: DatabaseSync): void {
   const version = schemaVersion(db);
   if (version === 0) createAndSeed(db);
-  if (version === 1) {
-    db.exec(HISTORY_TABLE);
-    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-  }
+  else if (version === 1) db.exec(HISTORY_TABLE);
+  else if (version === 2) db.exec(UPGRADE_FROM_2);
+  else return;
+  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
 /** Opens the ticket database, filling it with the sample tickets the first time. */

@@ -11,7 +11,7 @@ import {
   McpServer,
 } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { REJECTED, requestApproval, summarize } from "./approval.js";
+import { REJECTED, requestApproval, summarize, supportsPanel } from "./approval.js";
 import type { ApprovalDesk } from "./approval-desk.js";
 import {
   activitySchema,
@@ -23,7 +23,7 @@ import {
   type TicketStore,
   ticketSchema,
 } from "./ticket-store.js";
-import { CATEGORIES, PRIORITIES, RESOLVE_TOOL, STATUSES } from "./vocabulary.js";
+import { CATEGORIES, PRIORITIES, RESOLVE_TOOL, STATUSES, TOKENS_META_KEY } from "./vocabulary.js";
 
 export const SERVER_NAME = "ticket-triage-mcp";
 
@@ -146,7 +146,8 @@ export function createServer(store: TicketStore, desk: ApprovalDesk): McpServer 
       title: "Show the history",
       description:
         "List the changes made to all tickets, newest first. A merge is listed once, under the " +
-        "duplicate. If the client displays the list to the user, do not repeat it.",
+        "duplicate. If the client displays the list to the user, do not repeat it. Only the user " +
+        "can undo a change there, not you.",
       inputSchema: z.object({
         since: z.iso
           .datetime({ offset: true })
@@ -163,8 +164,16 @@ export function createServer(store: TicketStore, desk: ApprovalDesk): McpServer 
       annotations: READ_ONLY,
       _meta: { ui: { resourceUri: REVIEW_PANEL_URI, visibility: ["model"] } },
     },
-    async ({ since, limit, offset }) =>
-      success({ kind: "history" as const, ...store.activity(since, { limit, offset }) }),
+    async ({ since, limit, offset }, ctx) => {
+      const page = store.activity(since, { limit, offset });
+      const result = success({ kind: "history" as const, ...page });
+      if (!supportsPanel(server, ctx)) return result;
+      // One token per entry, empty when it cannot be undone.
+      const tokens = page.entries.map(({ id, ticketId, undoable }) =>
+        undoable ? desk.submit({ kind: "undo", entryId: id, ticketId }).token : "",
+      );
+      return { ...result, _meta: { [TOKENS_META_KEY]: tokens } };
+    },
   );
 
   const classificationsSchema = z
