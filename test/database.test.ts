@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase, resetDatabase } from "../src/database.js";
 
 const BEFORE_VERSION_7 = "DROP TABLE outcomes;";
@@ -140,6 +140,14 @@ describe("ticket database", () => {
     db = openDatabase(path);
     expect(db.prepare("SELECT category FROM published").all()).toMatchObject([{ category: "bug" }]);
     expect(db.prepare("SELECT * FROM outcomes").all()).toEqual([]);
+  });
+
+  it("keeps its files in the chosen folder, created when missing", () => {
+    const chosen = join(folder, "a", "b");
+    vi.stubEnv("TICKET_DATA_DIR", chosen);
+    openDatabase(undefined, "Acme/App").close();
+    vi.unstubAllEnvs();
+    expect(readdirSync(chosen)).toEqual(["github-acme@app.db"]);
   });
 
   it("never mixes the tickets of different sources", () => {

@@ -14,9 +14,20 @@ spot duplicates, with a human approving every change.
 It works on the open issues of a GitHub repository, or on 100 fictional tickets to try it without an
 account.
 
-## Run it
+## Install it in Claude Desktop
 
-Requires Node.js 22.13 or later.
+1. Download `ticket-triage-mcp.mcpb` from the
+   [latest release](https://github.com/ZakariaElAoufir/ticket-triage-mcp/releases/latest).
+2. Double-click it, or drag it into **Settings → Extensions**.
+3. Enter a GitHub repository, or leave it empty to try the sample tickets.
+
+Then ask "show me the newest tickets". Nothing else needs to be installed.
+
+Your decisions are kept in `.ticket-triage-mcp`, in your home folder, so an update does not erase them.
+
+## Run it from the source code
+
+For other MCP clients, or to change the code. Requires Node.js 22.13 or later.
 
 ```sh
 git clone https://github.com/ZakariaElAoufir/ticket-triage-mcp.git
@@ -42,8 +53,8 @@ Restart the client, then ask your assistant to "show me the network tickets".
 
 ## Use your GitHub issues
 
-Without settings, the server uses the sample tickets. To triage a repository, add an `env` block next
-to `args`:
+Without settings, the server uses the sample tickets. The extension has a form to choose a repository.
+When running from the source code, add an `env` block next to `args`:
 
 ```json
 "env": {

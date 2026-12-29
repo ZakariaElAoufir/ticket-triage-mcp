@@ -29,7 +29,10 @@ export type Issue = z.infer<typeof issueSchema>;
 
 /** Reads the settings chosen by the user. The assistant cannot change them. */
 export function githubConfig(env: NodeJS.ProcessEnv): GitHubConfig | undefined {
-  const repository = env.TICKET_GITHUB_REPO;
+  // The address of the repository is accepted too, since it is what people copy.
+  const repository = env.TICKET_GITHUB_REPO?.trim()
+    .replace(/^https:\/\/github\.com\//, "")
+    .replace(/(\.git)?\/?$/, "");
   if (!repository) return undefined;
   if (!/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repository)) {
     throw new Error('TICKET_GITHUB_REPO must look like "owner/name".');
@@ -39,7 +42,7 @@ export function githubConfig(env: NodeJS.ProcessEnv): GitHubConfig | undefined {
   if (protocol !== "https:" && hostname !== "127.0.0.1" && hostname !== "localhost") {
     throw new Error("TICKET_GITHUB_API_URL must use https, to protect the token.");
   }
-  const token = env.TICKET_GITHUB_TOKEN || undefined;
+  const token = env.TICKET_GITHUB_TOKEN?.trim() || undefined;
   const choice = env.TICKET_GITHUB_PUBLISH || "false";
   if (choice !== "true" && choice !== "false") {
     throw new Error('TICKET_GITHUB_PUBLISH must be "true" or "false".');

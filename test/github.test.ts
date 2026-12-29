@@ -206,10 +206,17 @@ describe("GitHub settings", () => {
     });
   });
 
-  it.each(["acme", "acme/..", "acme/app/x", "https://github.com/acme/app", "acme/a?b"])(
+  it.each(["acme", "acme/..", "acme/app/x", "https://example.com/acme/app", "acme/a?b"])(
     "refuses the repository %s",
     (repository) => {
       expect(() => githubConfig({ TICKET_GITHUB_REPO: repository })).toThrow("owner/name");
+    },
+  );
+
+  it.each(["https://github.com/acme/app", "https://github.com/acme/app.git", " acme/app/ "])(
+    "understands the repository %s",
+    (repository) => {
+      expect(githubConfig({ TICKET_GITHUB_REPO: repository })?.repository).toBe("acme/app");
     },
   );
 

@@ -325,6 +325,15 @@ describe("the built server", () => {
     expect(labels(1)).toEqual(["bug", "priority: low"]);
   });
 
+  it("explains a wrong setting instead of stopping", async () => {
+    await connect("maybe", PANEL);
+    const { tools } = await client.listTools();
+    expect(tools.map(({ name }) => name)).toEqual(["check_setup"]);
+    const result = await call("check_setup");
+    expect(JSON.stringify(result.content)).toContain("TICKET_GITHUB_PUBLISH must be");
+    expect(JSON.stringify(result.content)).not.toContain("secret");
+  });
+
   it("does not publish from a client without the panel", async () => {
     await connect("true", { elicitation: { form: {} } });
     const result = await call("show_unpublished");

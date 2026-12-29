@@ -12,7 +12,7 @@ export function ticketCategories(env: NodeJS.ProcessEnv): string[] {
     .split(",")
     .map((name) => name.trim())
     .filter(Boolean);
-  if (names.length === 0) return env.TICKET_GITHUB_REPO ? GITHUB : HELPDESK;
+  if (names.length === 0) return env.TICKET_GITHUB_REPO?.trim() ? GITHUB : HELPDESK;
 
   const invalid = names.find((name) => name.length > MAX_LENGTH || /\p{C}/u.test(name));
   if (invalid) throw new Error(`TICKET_CATEGORIES: "${invalid}" is too long or not plain text.`);

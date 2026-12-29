@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import * as z from "zod/v4";
@@ -204,10 +205,15 @@ function prepareSchema(db: DatabaseSync, repository: string | undefined): void {
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
-/** Each repository has its own file, so its tickets never mix with others. */
+/**
+ * Each repository has its own file, so its tickets never mix with others. The folder can be chosen, so
+ * that updating the program does not erase the data.
+ */
 function defaultPath(repository: string | undefined): string {
   const name = repository ? `github-${repository.toLowerCase().replace("/", "@")}` : "tickets";
-  return fileURLToPath(new URL(`../${name}.db`, import.meta.url));
+  const folder = process.env.TICKET_DATA_DIR || fileURLToPath(new URL("..", import.meta.url));
+  mkdirSync(folder, { recursive: true });
+  return join(folder, `${name}.db`);
 }
 
 /**

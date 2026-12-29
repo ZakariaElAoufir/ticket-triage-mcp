@@ -1,0 +1,79 @@
+{
+  "manifest_version": "0.3",
+  "name": "ticket-triage-mcp",
+  "display_name": "Ticket Triage",
+  "version": "0.0.0",
+  "description": "Triage GitHub issues and spot duplicates. You approve every change.",
+  "long_description": "The assistant reads the open issues of a GitHub repository, then proposes categories, priorities and duplicates to merge. You decide on each proposal in a panel inside the chat. Every change is recorded and can be undone.\n\nLeave the repository empty to try it on 100 fictional tickets. Decisions are saved on your computer. Nothing is sent to GitHub unless you turn on publishing and click Publish.",
+  "author": {
+    "name": "Zakaria El Aoufir",
+    "url": "https://github.com/ZakariaElAoufir"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZakariaElAoufir/ticket-triage-mcp.git"
+  },
+  "license": "MIT",
+  "keywords": ["tickets", "triage", "github", "issues", "duplicates"],
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/index.js"],
+      "env": {
+        "TICKET_DATA_DIR": "${HOME}/.ticket-triage-mcp",
+        "TICKET_GITHUB_REPO": "${user_config.repository}",
+        "TICKET_GITHUB_TOKEN": "${user_config.token}",
+        "TICKET_GITHUB_PUBLISH": "${user_config.publish}",
+        "TICKET_CATEGORIES": "${user_config.categories}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "list_tickets", "description": "List tickets, with filters" },
+    { "name": "get_ticket", "description": "Read one ticket in full" },
+    { "name": "search_tickets", "description": "Find tickets containing given words" },
+    { "name": "list_history", "description": "Show all changes, and undo them" },
+    { "name": "propose_classification", "description": "Propose categories and priorities" },
+    { "name": "propose_merges", "description": "Propose merging duplicates" },
+    { "name": "propose_unmerge", "description": "Propose undoing a merge" },
+    { "name": "show_unpublished", "description": "Show what is waiting to be published" }
+  ],
+  "tools_generated": true,
+  "user_config": {
+    "repository": {
+      "type": "string",
+      "title": "GitHub repository",
+      "description": "For example owner/name. Leave empty to use the sample tickets.",
+      "required": false,
+      "default": ""
+    },
+    "token": {
+      "type": "string",
+      "title": "GitHub token",
+      "description": "Only for a private repository, or to publish. Use a fine-grained token limited to this repository's issues.",
+      "sensitive": true,
+      "required": false,
+      "default": ""
+    },
+    "publish": {
+      "type": "boolean",
+      "title": "Allow publishing to GitHub",
+      "description": "Lets you send approved changes to GitHub. The token then needs write access to issues.",
+      "required": false,
+      "default": false
+    },
+    "categories": {
+      "type": "string",
+      "title": "Categories",
+      "description": "Your own list, separated by commas. Leave empty for the default ones.",
+      "required": false,
+      "default": ""
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": { "node": ">=22.13.0" }
+  }
+}

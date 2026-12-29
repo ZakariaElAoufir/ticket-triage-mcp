@@ -61,6 +61,14 @@ explained to the assistant. The database enforces the most important rules a sec
 Sample data needs no account, holds no personal data, and contains duplicates we planted, so
 detection can be measured. GitHub Issues came next: it is free, and anyone can try it.
 
+## One file to install
+
+The extension holds the server and its libraries in a single file, and Claude Desktop provides Node.js.
+Users have nothing to download or build, and the token goes in a field that the client masks.
+
+Its data is stored outside the extension, because an update replaces the extension's folder. A wrong
+setting does not stop the server: it starts with one tool that explains what to correct.
+
 ## GitHub issues are copied, and only read by default
 
 The server keeps a local copy of the issues, so search is instant, decisions have a place to live, and

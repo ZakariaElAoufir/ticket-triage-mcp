@@ -17,6 +17,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && vite build ui --logLevel warn",
+    "extension": "npm run build && node --disable-warning=ExperimentalWarning --experimental-strip-types extension/build.ts",
     "start": "node dist/index.js",
     "db:reset": "npm run build && node dist/reset.js",
     "score": "node --disable-warning=ExperimentalWarning dist/eval/run.js",
@@ -38,6 +39,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "fflate": "^0.8.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.1.2",
