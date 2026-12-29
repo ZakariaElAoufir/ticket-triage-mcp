@@ -28,6 +28,12 @@ export type SyncedTicket = Pick<
   "id" | "title" | "description" | "requester" | "createdAt" | "closedAt"
 >;
 
+/** What the user decided about a proposal, and what came of it. */
+export interface DecisionOutcome {
+  status: "approved" | "rejected" | "failed";
+  message: string;
+}
+
 /** What GitHub was last told about a ticket. */
 export type Published = Pick<Ticket, "category" | "priority" | "duplicateOf"> & {
   /** Labels added from here, unlike those that people added on GitHub. */
@@ -274,6 +280,17 @@ export class TicketStore {
       )
       .get(ticket.id, ticket.id, ticket.duplicateOf);
     return row?.edited === 1;
+  }
+
+  outcome(token: string): DecisionOutcome | undefined {
+    const row = this.db.prepare("SELECT status, message FROM outcomes WHERE token = ?").get(token);
+    return row && ({ ...row } as unknown as DecisionOutcome);
+  }
+
+  saveOutcome(token: string, { status, message }: DecisionOutcome): void {
+    this.db
+      .prepare("INSERT INTO outcomes (token, status, message) VALUES (?, ?, ?)")
+      .run(token, status, message);
   }
 
   /** Checks that a change is allowed, without making it. Returns the tickets it involves. */

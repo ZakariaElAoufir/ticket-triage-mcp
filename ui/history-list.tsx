@@ -8,17 +8,17 @@ import {
   type HistoryFilter,
   LAST_7_DAYS,
 } from "./history-filter.js";
-import type { Decide, Outcome } from "./use-review.js";
+import type { Decidable, Decide } from "./use-review.js";
 
 const PAGE_SIZE = 10;
 
 interface HistoryListProps extends ActivityPage {
-  /** One per entry, empty when it cannot be undone. */
-  tokens: string[];
+  /** One per entry, with an empty token when it cannot be undone. */
+  decidables: Decidable[];
   decide: Decide;
 }
 
-export function HistoryList({ total, entries, tokens, decide }: HistoryListProps) {
+export function HistoryList({ total, entries, decidables, decide }: HistoryListProps) {
   const [filter, setFilter] = useState<HistoryFilter>({ search: "", action: "", day: "" });
   const [page, setPage] = useState(0);
   if (entries.length === 0) return <p>No changes to show.</p>;
@@ -33,7 +33,7 @@ export function HistoryList({ total, entries, tokens, decide }: HistoryListProps
   const start = page * PAGE_SIZE;
   const visible = new Set(found.slice(start, start + PAGE_SIZE));
   const days = groupByDay(entries);
-  const tokenOf = new Map(entries.map((entry, index) => [entry.id, tokens[index]]));
+  const decidableOf = new Map(entries.map((entry, index) => [entry.id, decidables[index]]));
 
   return (
     <>
@@ -44,6 +44,11 @@ export function HistoryList({ total, entries, tokens, decide }: HistoryListProps
             ? "1 change"
             : `${total} changes`}
       </h1>
+      {decidables.some(({ past }) => past?.expired) && (
+        <p className="muted">
+          This list is from earlier. To undo a change, ask the assistant to show the history again.
+        </p>
+      )}
       <div className="filters">
         <label>
           Search
@@ -93,7 +98,7 @@ export function HistoryList({ total, entries, tokens, decide }: HistoryListProps
           <ol className="history">
             {changes.map((entry) => (
               <li key={entry.id} hidden={!visible.has(entry)}>
-                <HistoryEntry entry={entry} token={tokenOf.get(entry.id)} decide={decide} />
+                <HistoryEntry entry={entry} decidable={decidableOf.get(entry.id)} decide={decide} />
               </li>
             ))}
           </ol>
@@ -134,8 +139,8 @@ const formatDay = (day: string) =>
     year: "numeric",
   });
 
-function HistoryEntry(props: { entry: Entry; token: string | undefined; decide: Decide }) {
-  const { entry, token, decide } = props;
+function HistoryEntry(props: { entry: Entry; decidable: Decidable | undefined; decide: Decide }) {
+  const { entry, decidable, decide } = props;
   return (
     <>
       <span className="action">{capitalize(entry.action)}</span>
@@ -151,15 +156,16 @@ function HistoryEntry(props: { entry: Entry; token: string | undefined; decide: 
       {entry.undone ? (
         <span className="muted">Undone</span>
       ) : (
-        token && <Undo entry={entry} token={token} decide={decide} />
+        decidable?.token &&
+        !decidable.past?.expired && <Undo entry={entry} {...decidable} decide={decide} />
       )}
     </>
   );
 }
 
-function Undo({ entry, token, decide }: { entry: Entry; token: string; decide: Decide }) {
+function Undo({ entry, token, past, decide }: Decidable & { entry: Entry; decide: Decide }) {
   const [step, setStep] = useState<"idle" | "confirm" | "busy">("idle");
-  const [outcome, setOutcome] = useState<Outcome>();
+  const [outcome, setOutcome] = useState(past);
   const label = `${entry.action}, ticket ${entry.ticketId}`;
 
   const undo = async () => {

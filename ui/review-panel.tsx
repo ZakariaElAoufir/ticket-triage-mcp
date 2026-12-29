@@ -5,7 +5,7 @@ import { PRIORITIES } from "../src/vocabulary.js";
 import { Descriptions, Expandable } from "./expandable.js";
 import { HistoryList } from "./history-list.js";
 import { PublicationList } from "./publication-list.js";
-import { type Decide, type Outcome, useReview } from "./use-review.js";
+import { type Decidable, type Decide, type Outcome, useReview } from "./use-review.js";
 
 export function ReviewPanel() {
   const { readDescription, ...review } = useReview();
@@ -17,23 +17,23 @@ export function ReviewPanel() {
 }
 
 function Content(props: Omit<ReturnType<typeof useReview>, "readDescription">) {
-  const { connectionFailed, problem, view, tokens, decide } = props;
+  const { connectionFailed, problem, view, decidables, decide } = props;
 
   if (connectionFailed) return <p>This panel could not connect. Ask the assistant to try again.</p>;
   if (problem) return <p>{problem}</p>;
   if (!view) return <p className="muted">Loading…</p>;
   if (view.kind === "history") {
-    return <HistoryList {...view} tokens={tokens} decide={decide} />;
+    return <HistoryList {...view} decidables={decidables} decide={decide} />;
   }
   if (view.kind === "publish") {
-    return <PublicationList {...view} tokens={tokens} decide={decide} />;
+    return <PublicationList {...view} decidables={decidables} decide={decide} />;
   }
-  if (tokens.length === 0) {
+  if (decidables.length === 0) {
     return <p>This proposal can no longer be approved. Ask the assistant to propose it again.</p>;
   }
 
   if (view.kind === "classify") {
-    return <ClassificationReview {...view} token={tokens[0] ?? ""} decide={decide} />;
+    return <ClassificationReview {...view} {...at(decidables, 0)} decide={decide} />;
   }
 
   const count = view.items.length;
@@ -49,9 +49,9 @@ function Content(props: Omit<ReturnType<typeof useReview>, "readDescription">) {
       {view.kind === "merge"
         ? view.items.map((item, index) => (
             <PairReview
-              key={tokens[index]}
+              key={decidables[index]?.token}
               {...item}
-              token={tokens[index] ?? ""}
+              {...at(decidables, index)}
               decide={decide}
               approve="Merge"
               reject="Ignore"
@@ -59,9 +59,9 @@ function Content(props: Omit<ReturnType<typeof useReview>, "readDescription">) {
           ))
         : view.items.map((item, index) => (
             <PairReview
-              key={tokens[index]}
+              key={decidables[index]?.token}
               {...item}
-              token={tokens[index] ?? ""}
+              {...at(decidables, index)}
               decide={decide}
               approve="Separate"
               reject="Keep merged"
@@ -71,18 +71,19 @@ function Content(props: Omit<ReturnType<typeof useReview>, "readDescription">) {
   );
 }
 
-interface PairReviewProps {
+const at = (decidables: Decidable[], index: number) => decidables[index] ?? { token: "" };
+
+interface PairReviewProps extends Decidable {
   duplicate: ListedTicket;
   original: ListedTicket;
   reason?: string;
-  token: string;
   decide: Decide;
   approve: string;
   reject: string;
 }
 
 function PairReview(props: PairReviewProps) {
-  const { duplicate, original, reason, token, decide, approve, reject } = props;
+  const { duplicate, original, reason, token, past, decide, approve, reject } = props;
   const label = `Tickets ${duplicate.id} and ${original.id}`;
   return (
     <section aria-label={label}>
@@ -99,6 +100,7 @@ function PairReview(props: PairReviewProps) {
         label={label}
         approve={approve}
         reject={reject}
+        past={past}
         onDecide={(decision) => decide(token, decision)}
       />
     </section>
@@ -123,10 +125,10 @@ function TicketCard({ ticket, position }: { ticket: ListedTicket; position: stri
 
 type ClassifyView = Extract<ProposalView, { kind: "classify" }>;
 
-function ClassificationReview(props: ClassifyView & { token: string; decide: Decide }) {
-  const { items, categories, token, decide } = props;
+function ClassificationReview(props: ClassifyView & Decidable & { decide: Decide }) {
+  const { items, categories, token, past, decide } = props;
   const [rows, setRows] = useState(() => items.map(({ proposed }) => ({ proposed, kept: true })));
-  const [locked, setLocked] = useState(false);
+  const [locked, setLocked] = useState(past !== undefined);
   const kept = rows.filter((row) => row.kept).map((row) => row.proposed);
 
   const update = (index: number, change: { kept?: boolean; proposed?: Classification }) =>
@@ -142,38 +144,45 @@ function ClassificationReview(props: ClassifyView & { token: string; decide: Dec
           const { proposed } = row;
           return (
             <li key={ticket.id} className={row.kept ? "" : "skipped"}>
+              {/* After coming back, the choices would show the proposal, not what was approved. */}
               <div className="ticket">
-                <input
-                  type="checkbox"
-                  aria-label={`Classify ticket ${ticket.id}`}
-                  checked={row.kept}
-                  disabled={locked}
-                  onChange={(event) => update(index, { kept: event.target.checked })}
-                />
+                {!past && (
+                  <input
+                    type="checkbox"
+                    aria-label={`Classify ticket ${ticket.id}`}
+                    checked={row.kept}
+                    disabled={locked}
+                    onChange={(event) => update(index, { kept: event.target.checked })}
+                  />
+                )}
                 <Expandable ticket={ticket}>
                   <strong>
                     #{ticket.id} {ticket.title}
                   </strong>
                   <span className="muted">
-                    Now:{" "}
+                    {past ? "Before" : "Now"}:{" "}
                     {ticket.category ? `${ticket.category}, ${ticket.priority}` : "not classified"}
                   </span>
                 </Expandable>
               </div>
-              <Choice
-                label={`Category of ticket ${ticket.id}`}
-                options={categories}
-                value={proposed.category}
-                disabled={locked || !row.kept}
-                onChange={(category) => update(index, { proposed: { ...proposed, category } })}
-              />
-              <Choice
-                label={`Priority of ticket ${ticket.id}`}
-                options={PRIORITIES}
-                value={proposed.priority}
-                disabled={locked || !row.kept}
-                onChange={(priority) => update(index, { proposed: { ...proposed, priority } })}
-              />
+              {!past && (
+                <>
+                  <Choice
+                    label={`Category of ticket ${ticket.id}`}
+                    options={categories}
+                    value={proposed.category}
+                    disabled={locked || !row.kept}
+                    onChange={(category) => update(index, { proposed: { ...proposed, category } })}
+                  />
+                  <Choice
+                    label={`Priority of ticket ${ticket.id}`}
+                    options={PRIORITIES}
+                    value={proposed.priority}
+                    disabled={locked || !row.kept}
+                    onChange={(priority) => update(index, { proposed: { ...proposed, priority } })}
+                  />
+                </>
+              )}
             </li>
           );
         })}
@@ -182,6 +191,7 @@ function ClassificationReview(props: ClassifyView & { token: string; decide: Dec
         label="Classification"
         approve={kept.length === 1 ? "Classify 1 ticket" : `Classify ${kept.length} tickets`}
         reject="Reject all"
+        past={past}
         canApprove={kept.length > 0}
         onDecide={async (decision) => {
           setLocked(true);
@@ -220,10 +230,11 @@ function Decision(props: {
   approve: ReactNode;
   reject: ReactNode;
   canApprove?: boolean;
+  past: Outcome | undefined;
   onDecide: (decision: "approve" | "reject") => Promise<Outcome>;
 }) {
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<Outcome>();
+  const [outcome, setOutcome] = useState(props.past);
 
   const choose = async (decision: "approve" | "reject") => {
     setBusy(true);

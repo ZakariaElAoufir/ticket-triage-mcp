@@ -12,12 +12,13 @@ import {
 } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { REJECTED, requestApproval, summarize, supportsPanel } from "./approval.js";
-import type { ApprovalDesk } from "./approval-desk.js";
+import { type ApprovalDesk, NO_LONGER_OPEN } from "./approval-desk.js";
 import type { GitHubSource } from "./github.js";
 import type { PublicationView } from "./proposal-view.js";
 import type { Publisher } from "./publisher.js";
 import {
   activitySchema,
+  type Classification,
   historyEntrySchema,
   type ListedTicket,
   type Ticket,
@@ -26,7 +27,14 @@ import {
   type TicketStore,
   ticketSchema,
 } from "./ticket-store.js";
-import { PRIORITIES, RESOLVE_TOOL, STATUSES, TOKENS_META_KEY } from "./vocabulary.js";
+import {
+  PRIORITIES,
+  PROPOSAL_STATUSES,
+  RESOLVE_TOOL,
+  STATUS_TOOL,
+  STATUSES,
+  TOKENS_META_KEY,
+} from "./vocabulary.js";
 
 export const SERVER_NAME = "ticket-triage-mcp";
 
@@ -382,6 +390,31 @@ export function createServer(
     );
   }
 
+  const isOpen = (token: string) => desk.holds(token) || github?.publisher?.holds(token) === true;
+
+  registerAppTool(
+    server,
+    STATUS_TOOL,
+    {
+      title: "Check what was decided",
+      description:
+        "Reserved for the review panel, which calls it when it opens again to show past decisions.",
+      inputSchema: z.object({ tokens: z.array(z.string()).max(MAX_PAGE_SIZE) }),
+      outputSchema: z.object({
+        proposals: z.array(z.object({ status: z.enum(PROPOSAL_STATUSES), message: z.string() })),
+      }),
+      annotations: READ_ONLY,
+      _meta: { ui: { visibility: ["app"] } },
+    },
+    async ({ tokens }) =>
+      success({
+        proposals: tokens.map((token) => {
+          if (isOpen(token)) return { status: "open" as const, message: "" };
+          return store.outcome(token) ?? { status: "closed" as const, message: NO_LONGER_OPEN };
+        }),
+      }),
+  );
+
   registerAppTool(
     server,
     RESOLVE_TOOL,
@@ -402,18 +435,41 @@ export function createServer(
     },
     async ({ token, decision, tickets }) =>
       attempt(async () => {
-        if (github?.publisher?.holds(token)) {
-          if (decision === "approve") return text(await github.publisher.publish(token));
-          github.publisher.discard(token);
-          return text("Not published. It stays waiting.");
+        const wasOpen = isOpen(token);
+        try {
+          const message = await resolve(token, decision, tickets);
+          store.saveOutcome(token, {
+            status: decision === "approve" ? "approved" : "rejected",
+            message,
+          });
+          return text(message);
+        } catch (error) {
+          // Unless the user can try again, this is the final outcome.
+          if (error instanceof TicketError && wasOpen && !isOpen(token)) {
+            store.saveOutcome(token, { status: "failed", message: error.message });
+          }
+          throw error;
         }
-        if (decision === "reject") {
-          desk.reject(token);
-          return text(REJECTED);
-        }
-        return text(summarize(desk.approve(token, "the review panel", tickets), desk.reach));
       }),
   );
+
+  async function resolve(
+    token: string,
+    decision: "approve" | "reject",
+    tickets: Classification[] | undefined,
+  ): Promise<string> {
+    const publisher = github?.publisher;
+    if (publisher?.holds(token)) {
+      if (decision === "approve") return publisher.publish(token);
+      publisher.discard(token);
+      return "Not published. It stays waiting.";
+    }
+    if (decision === "approve") {
+      return summarize(desk.approve(token, "the review panel", tickets), desk.reach);
+    }
+    desk.reject(token);
+    return REJECTED;
+  }
 
   registerAppResource(server, "Review panel", REVIEW_PANEL_URI, {}, async () => ({
     contents: [

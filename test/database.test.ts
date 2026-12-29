@@ -5,7 +5,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase, resetDatabase } from "../src/database.js";
 
-const BEFORE_VERSION_6 = "ALTER TABLE tickets DROP COLUMN edited_at; DROP TABLE published;";
+const BEFORE_VERSION_7 = "DROP TABLE outcomes;";
+const BEFORE_VERSION_6 =
+  "DROP TABLE outcomes; ALTER TABLE tickets DROP COLUMN edited_at; DROP TABLE published;";
 const BEFORE_VERSION_4 = `${BEFORE_VERSION_6} ALTER TABLE tickets DROP COLUMN closed_at; DROP TABLE sync;`;
 
 describe("ticket database", () => {
@@ -129,6 +131,15 @@ describe("ticket database", () => {
     expect(content()).toMatchObject(before);
     db.exec("UPDATE history SET previous_category = 'bug'; UPDATE tickets SET category = 'bug'");
     expect(() => db.exec("DELETE FROM tickets WHERE id = 50")).toThrow(/constraint/i);
+  });
+
+  it("upgrades a database from version 6 without losing what was published", () => {
+    db.exec("INSERT INTO published (ticket_id, category) VALUES (1, 'bug')");
+    db.exec(`${BEFORE_VERSION_7} PRAGMA user_version = 6`);
+    db.close();
+    db = openDatabase(path);
+    expect(db.prepare("SELECT category FROM published").all()).toMatchObject([{ category: "bug" }]);
+    expect(db.prepare("SELECT * FROM outcomes").all()).toEqual([]);
   });
 
   it("never mixes the tickets of different sources", () => {

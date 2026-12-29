@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { NO_LONGER_OPEN } from "./approval-desk.js";
 import { toTicket } from "./github.js";
 import type { GitHubClient, Issue } from "./github-client.js";
 import { type Published, type Ticket, TicketError, type TicketStore } from "./ticket-store.js";
@@ -66,8 +67,7 @@ export class Publisher {
 
   async publish(token: string): Promise<string> {
     const pending = this.pending.get(token);
-    if (!pending)
-      throw new TicketError("This is no longer open. Ask the assistant to show it again.");
+    if (!pending) throw new TicketError(NO_LONGER_OPEN);
     // Removed right away, so a double click cannot publish twice.
     this.pending.delete(token);
     const { ticket, published } = pending;

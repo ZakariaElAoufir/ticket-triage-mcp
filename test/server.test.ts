@@ -59,6 +59,7 @@ describe.each(["auto", "legacy"] as const)("built server over stdio (%s client)"
       "propose_classification",
       "propose_merges",
       "propose_unmerge",
+      "proposal_status",
     ]);
   });
 

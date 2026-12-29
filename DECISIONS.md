@@ -39,6 +39,13 @@ request is safe to repeat, so a publication cut off half-way can be tried again.
 Just before writing, the server reads the issue again and refuses if its text or state is not what the
 user saw. GitHub offers no way to lock an issue, so an edit in the instant between the two is possible.
 
+## The panel asks the server what was decided
+
+A client may rebuild the panel from the original proposal each time the user comes back to a
+conversation. The server therefore remembers the outcome of each proposal, and the panel asks for it
+when it opens. A proposal left undecided is forgotten when the server stops: its tickets may have
+changed since, so the assistant has to propose it again.
+
 ## Classifications in one list, merges one by one
 
 Approving 60 classifications separately would push people to click without reading. A wrong merge can

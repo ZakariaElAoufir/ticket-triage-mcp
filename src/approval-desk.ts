@@ -14,6 +14,8 @@ interface Proposal {
 
 const MAX_PENDING = 1000;
 
+export const NO_LONGER_OPEN = "This is no longer open. Ask the assistant to show it again.";
+
 /**
  * Holds proposed changes until the user decides. This is the only way to change a ticket.
  *
@@ -51,6 +53,10 @@ export class ApprovalDesk {
     return approved;
   }
 
+  holds(token: string): boolean {
+    return this.pending.has(token);
+  }
+
   reject(token: string): void {
     this.take(token);
   }
@@ -58,7 +64,7 @@ export class ApprovalDesk {
   private take(token: string): Proposal {
     const proposal = this.pending.get(token);
     if (!proposal) {
-      throw new TicketError("This is no longer open. Ask the assistant to show it again.");
+      throw new TicketError(NO_LONGER_OPEN);
     }
     this.pending.delete(token);
     return proposal;

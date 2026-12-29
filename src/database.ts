@@ -5,7 +5,7 @@ import * as z from "zod/v4";
 import { ACTIONS, PRIORITIES, STATUSES } from "./vocabulary.js";
 
 const SAMPLE_TICKETS = new URL("../data/tickets.json", import.meta.url);
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const HOUR_MS = 3_600_000;
 
 const sampleTicketsSchema = z.array(
@@ -60,6 +60,15 @@ const PUBLISHED_TABLE = `
     priority TEXT,
     duplicate_of INTEGER REFERENCES tickets (id),
     labels TEXT NOT NULL DEFAULT '[]'
+  ) STRICT;
+`;
+
+// What the user decided, so a panel opened again later can show it. The tokens are already used.
+const OUTCOMES_TABLE = `
+  CREATE TABLE outcomes (
+    token TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    message TEXT NOT NULL
   ) STRICT;
 `;
 
@@ -145,6 +154,7 @@ function createTables(db: DatabaseSync): void {
   db.exec(HISTORY_TABLE);
   db.exec(SYNC_TABLE);
   db.exec(PUBLISHED_TABLE);
+  db.exec(OUTCOMES_TABLE);
 }
 
 function seed(db: DatabaseSync): void {
@@ -185,8 +195,11 @@ function prepareSchema(db: DatabaseSync, repository: string | undefined): void {
       db.exec("ALTER TABLE tickets ADD COLUMN closed_at TEXT;");
       db.exec(SYNC_TABLE);
     }
-    recreateTables(db);
-    db.exec(PUBLISHED_TABLE);
+    if (version < 6) {
+      recreateTables(db);
+      db.exec(PUBLISHED_TABLE);
+    }
+    db.exec(OUTCOMES_TABLE);
   }
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
@@ -228,7 +241,9 @@ export function openDatabase(path = process.env.TICKET_DB_PATH, repository?: str
 /** Discards every change and restores the sample tickets. */
 export function resetDatabase(db: DatabaseSync): void {
   transaction(db, () => {
-    db.exec("DROP TABLE published; DROP TABLE history; DROP TABLE tickets; DROP TABLE sync;");
+    db.exec(
+      "DROP TABLE outcomes; DROP TABLE published; DROP TABLE history; DROP TABLE tickets; DROP TABLE sync;",
+    );
     createTables(db);
     seed(db);
   });

@@ -132,8 +132,9 @@ added to the history: nothing is erased.
 | `propose_unmerge`        | Propose undoing a merge                                      |
 | `show_unpublished`       | Show what is waiting to be published, when publishing is on  |
 
-One more tool, `resolve_proposal`, applies your decision. It is reserved for the review panel and
-needs a single-use token that the assistant never receives.
+Two more tools are reserved for the review panel. `resolve_proposal` applies your decision, and needs a
+single-use token that the assistant never receives. `proposal_status` lets the panel show what you
+already decided when you come back to a conversation.
 
 **What this relies on:** the client must keep that token away from the assistant and pass on your real
 answers, as the MCP specification requires. An assistant with direct access to your files could also

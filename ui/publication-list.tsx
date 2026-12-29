@@ -1,10 +1,10 @@
 import { useState } from "react";
 import type { PublicationView } from "../src/proposal-view.js";
 import { Expandable } from "./expandable.js";
-import type { Decide, Outcome } from "./use-review.js";
+import type { Decidable, Decide, Outcome } from "./use-review.js";
 
 interface PublicationListProps extends PublicationView {
-  tokens: string[];
+  decidables: Decidable[];
   decide: Decide;
 }
 
@@ -12,12 +12,15 @@ export function PublicationList({
   repository,
   total,
   items,
-  tokens,
+  decidables,
   decide,
 }: PublicationListProps) {
   // An issue edited since the decision must be read again, so it is left out at first.
   const [rows, setRows] = useState(() =>
-    items.map(({ edited }) => ({ selected: !edited, outcome: undefined as Outcome | undefined })),
+    items.map(({ edited }, index) => {
+      const past = decidables[index]?.past;
+      return { selected: past ? past.status === "approved" : !edited, outcome: past };
+    }),
   );
   const [busy, setBusy] = useState(false);
   if (items.length === 0) return <p>Everything is already published on GitHub.</p>;
@@ -30,12 +33,13 @@ export function PublicationList({
     rows[index]?.selected && !isDone(index) ? [index] : [],
   );
   const remaining = items.filter((_, index) => !isDone(index)).length;
+  const isClosed = (index: number) => isDone(index) || decidables[index]?.past !== undefined;
 
   /** One ticket at a time, and stops at the first problem. */
   const publish = async () => {
     setBusy(true);
     for (const index of selected) {
-      const outcome = await decide(tokens[index] ?? "", "approve");
+      const outcome = await decide(decidables[index]?.token ?? "", "approve");
       update(index, { outcome, selected: outcome.status === "approved" });
       if (outcome.status === "failed") break;
     }
@@ -64,7 +68,7 @@ export function PublicationList({
                   type="checkbox"
                   aria-label={`Publish ticket ${ticket.id}`}
                   checked={rows[index]?.selected ?? false}
-                  disabled={busy || isDone(index)}
+                  disabled={busy || isClosed(index)}
                   onChange={(event) => update(index, { selected: event.target.checked })}
                 />
                 <Expandable ticket={ticket}>

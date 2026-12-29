@@ -7,7 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Ticket } from "../src/ticket-store.js";
-import { RESOLVE_TOOL, TOKENS_META_KEY } from "../src/vocabulary.js";
+import { RESOLVE_TOOL, STATUS_TOOL, TOKENS_META_KEY } from "../src/vocabulary.js";
 
 const entryPoint = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 
@@ -153,6 +153,42 @@ export function describeApproval(mode: "auto" | "legacy"): void {
         const tokens = _meta?.[TOKENS_META_KEY] as string[];
         expect(tokens).toHaveLength(2);
         for (const token of tokens) expect(JSON.stringify(visible)).not.toContain(token);
+      });
+
+      it("remembers each decision, even after the server restarts", async () => {
+        const statuses = async (tokens: string[]) => {
+          const { structuredContent } = await call(STATUS_TOOL, { tokens });
+          const { proposals } = structuredContent as unknown as {
+            proposals: { status: string; message: string }[];
+          };
+          return proposals;
+        };
+        const merges = tokensOf(await call("propose_merges", PAIRS));
+        const outdated = tokensOf(await call("propose_merges", PAIRS));
+        const waiting = tokensOf(await call("propose_classification", CLASSIFICATION));
+        const [first, second] = merges;
+        await call(RESOLVE_TOOL, { token: first, decision: "approve" });
+        await call(RESOLVE_TOOL, { token: second, decision: "reject" });
+        await call(RESOLVE_TOOL, { token: outdated[0], decision: "approve" });
+
+        const tokens = [...merges, outdated[0] ?? "", ...waiting, "unknown"];
+        const before = await statuses(tokens);
+        expect(before.map(({ status }) => status)).toEqual([
+          "approved",
+          "rejected",
+          "failed",
+          "open",
+          "closed",
+        ]);
+        expect(before[0]?.message).toContain("Ticket 47 is merged into ticket 41");
+        expect(before[2]?.message).toContain("has changed");
+
+        await client.close();
+        await connect(PANEL);
+        const after = await statuses(tokens);
+        expect(after.slice(0, 3)).toEqual(before.slice(0, 3));
+        // Never decided, and the server forgot it: it can only be proposed again.
+        expect(after[3]?.status).toBe("closed");
       });
 
       it("refuses an approval without the right token", async () => {
