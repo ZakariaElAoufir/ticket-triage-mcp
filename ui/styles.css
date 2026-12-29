@@ -87,6 +87,12 @@ li {
   display: grid;
 }
 
+/* GitHub issues often have several paragraphs. */
+article p,
+.ticket > span > span {
+  white-space: pre-line;
+}
+
 .skipped .ticket > span {
   opacity: 0.6;
 }

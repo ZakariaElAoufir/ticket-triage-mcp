@@ -86,7 +86,7 @@ function applyAnswers(desk: ApprovalDesk, tokens: string[], ctx: ServerContext):
         desk.reject(token);
         return REJECTED;
       }
-      return summarize(desk.approve(token, "a form"));
+      return summarize(desk.approve(token, "a form"), desk.reach);
     } catch (error) {
       if (!(error instanceof TicketError)) throw error;
       return `Not applied: ${error.message}`;
@@ -95,7 +95,11 @@ function applyAnswers(desk: ApprovalDesk, tokens: string[], ctx: ServerContext):
   return { content: [{ type: "text", text: outcomes.join("\n") }] };
 }
 
-export function summarize(change: Change): string {
+export function summarize(change: Change, reach: string): string {
+  return [outcome(change), reach].filter(Boolean).join(" ");
+}
+
+function outcome(change: Change): string {
   switch (change.kind) {
     case "classify":
       return `Approved. Classified: ${change.tickets

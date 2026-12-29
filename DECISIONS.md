@@ -26,8 +26,7 @@ The history panel has an Undo button that needs a confirmation. It uses the same
 as approvals, so the assistant cannot trigger it. Undoing never erases the original entry, and only
 the latest change of a ticket can be undone, so that it cannot overwrite a more recent decision.
 
-There is no separate "publish" step yet, because the local database is the only destination. It will
-come with GitHub Issues: approved changes will wait locally until the user publishes them.
+There is no "publish" step: approved changes stay in the local database, even for GitHub issues.
 
 ## Classifications in one list, merges one by one
 
@@ -42,7 +41,15 @@ explained to the assistant. The database enforces the most important rules a sec
 ## Sample tickets first, GitHub Issues second
 
 Sample data needs no account, holds no personal data, and contains duplicates we planted, so
-detection can be measured. The ticket source will be replaceable, to add GitHub Issues later.
+detection can be measured. GitHub Issues came next: it is free, and anyone can try it.
+
+## GitHub issues are copied, and only read
+
+The server keeps a local copy of the issues, so search is instant, decisions have a place to live, and
+the tickets remain available when GitHub is not. After the first load it only asks for what changed.
+A single function contacts GitHub and it can only read, so no bug or trick can modify an issue.
+
+Each repository has its own database file, and opening it for another one is refused.
 
 ## Duplicates that word matching cannot find
 
@@ -65,7 +72,8 @@ for full descriptions only when it needs them, for example to compare tickets.
 
 Anyone can write a ticket, including text that tries to give the assistant orders. The server tells
 the assistant to treat ticket text as data. This lowers the risk but does not remove it, which is
-another reason for a human to approve every change.
+another reason for a human to approve every change. For GitHub issues, text that the site does not
+display is removed, so the assistant reads what a person would see.
 
 ## SQLite built into Node.js
 
@@ -74,8 +82,9 @@ experimental and prints a warning, which is harmless here.
 
 ## The repository is set at install time
 
-For GitHub Issues, the repository and access token will come from configuration, not from the
-assistant. It cannot act on the wrong repository by mistake.
+For GitHub issues, the repository and access token come from the configuration, not from the
+assistant. It cannot read another repository by mistake. The settings have their own names, so a more
+powerful `GITHUB_TOKEN` already on the computer is never picked up.
 
 ## TypeScript rather than Rust
 

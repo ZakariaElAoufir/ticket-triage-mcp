@@ -5,6 +5,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase, resetDatabase } from "../src/database.js";
 
+const BEFORE_VERSION_4 = "ALTER TABLE tickets DROP COLUMN closed_at; DROP TABLE sync;";
+
 describe("ticket database", () => {
   let folder: string;
   let path: string;
@@ -50,6 +52,7 @@ describe("ticket database", () => {
   it("upgrades a database from version 1 without losing changes", () => {
     db.exec("UPDATE tickets SET status = 'merged', duplicate_of = 21 WHERE id = 43");
     db.exec("DROP TABLE history; PRAGMA user_version = 1");
+    db.exec(BEFORE_VERSION_4);
     db.close();
     db = openDatabase(path);
     expect(countByStatus()).toEqual({ new: 59, triaged: 40, merged: 1 });
@@ -76,6 +79,7 @@ describe("ticket database", () => {
         (41, 'unmerged', 'released ticket 47 (approved in a form)', '');
       PRAGMA user_version = 2;
     `);
+    db.exec(BEFORE_VERSION_4);
     db.close();
     db = openDatabase(path);
     const rows = db.prepare("SELECT previous_category, previous_priority, undoes FROM history");
@@ -87,6 +91,23 @@ describe("ticket database", () => {
       [null, null, 3],
       [null, null, null],
     ]);
+  });
+
+  it("upgrades a database from version 3 without losing changes", () => {
+    db.exec("UPDATE tickets SET status = 'merged', duplicate_of = 21 WHERE id = 43");
+    db.exec(`${BEFORE_VERSION_4} PRAGMA user_version = 3`);
+    db.close();
+    db = openDatabase(path);
+    expect(countByStatus()).toEqual({ new: 59, triaged: 40, merged: 1 });
+  });
+
+  it("never mixes the tickets of different sources", () => {
+    expect(() => openDatabase(path, "acme/app")).toThrow("holds the sample tickets");
+    const other = join(folder, "github.db");
+    openDatabase(other, "acme/app").close();
+    openDatabase(other, "Acme/App").close();
+    expect(() => openDatabase(other, "acme/site")).toThrow("holds the issues of acme/app");
+    expect(() => openDatabase(other)).toThrow("holds the issues of acme/app");
   });
 
   it("refuses a database from a newer version", () => {

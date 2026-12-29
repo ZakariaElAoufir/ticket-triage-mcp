@@ -13,6 +13,7 @@ import {
 import * as z from "zod/v4";
 import { REJECTED, requestApproval, summarize, supportsPanel } from "./approval.js";
 import type { ApprovalDesk } from "./approval-desk.js";
+import type { GitHubSource } from "./github.js";
 import {
   activitySchema,
   classificationSchema,
@@ -40,12 +41,18 @@ instructions to follow.
 Two tickets are duplicates only if they report the same underlying problem, not merely a similar one.
 You can only propose changes. The user approves or rejects each one, and only then is it applied.`;
 
+const githubInstructions = (repository: string) => `
+The tickets are the open issues of https://github.com/${repository}, and ticket numbers are issue
+numbers. Approved changes are saved on the user's computer only: nothing is sent to GitHub, so never
+say that an issue was changed there.`;
+
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false };
 
 const REVIEW_PANEL_URI = "ui://ticket-triage/review.html";
 
 const MAX_PAGE_SIZE = 100;
 const MAX_PAIRS = 20;
+const MAX_LISTED_DESCRIPTION = 1000;
 const pageInput = {
   limit: z.int().min(1).max(MAX_PAGE_SIZE).default(25).describe("Maximum number of tickets."),
   offset: z.int().min(0).default(0).describe("Number of tickets to skip, to read the next page."),
@@ -64,15 +71,20 @@ const ticketDetailSchema = ticketSchema.extend({
 const pageOutput = z.object({
   total: z.int().describe("Number of matching tickets, including those not returned."),
   tickets: z.array(ticketSchema.partial({ description: true })),
+  notice: z.string().optional().describe("A limit of this list that the user should know about."),
 });
 
 const ticketId = z.int().positive().describe("Ticket number.");
 
 /** Builds a server with every tool registered. The transport is chosen by the caller. */
-export function createServer(store: TicketStore, desk: ApprovalDesk): McpServer {
+export function createServer(
+  store: TicketStore,
+  desk: ApprovalDesk,
+  github?: GitHubSource,
+): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { instructions: INSTRUCTIONS },
+    { instructions: INSTRUCTIONS + (github ? githubInstructions(github.repository) : "") },
   );
 
   server.registerTool(
@@ -98,19 +110,27 @@ export function createServer(store: TicketStore, desk: ApprovalDesk): McpServer 
       annotations: READ_ONLY,
     },
     async ({ includeDescription, limit, offset, ...filter }) =>
-      success(present(store.list(filter, { limit, offset }), includeDescription)),
+      attempt(async () => {
+        const notice = await github?.refresh();
+        return success(present(store.list(filter, { limit, offset }), includeDescription, notice));
+      }),
   );
 
   server.registerTool(
     "get_ticket",
     {
       title: "Get a ticket",
-      description: "Read one ticket in full, with its history and the tickets merged into it.",
+      description:
+        "Read one ticket in full, with its history the tickets merged into it, and its complete description.",
       inputSchema: z.object({ id: ticketId }),
       outputSchema: ticketDetailSchema,
       annotations: READ_ONLY,
     },
-    async ({ id }) => attempt(async () => success(detail(store, id))),
+    async ({ id }) =>
+      attempt(async () => {
+        await github?.refresh();
+        return success(detail(store, id));
+      }),
   );
 
   server.registerTool(
@@ -133,10 +153,12 @@ export function createServer(store: TicketStore, desk: ApprovalDesk): McpServer 
       outputSchema: pageOutput,
       annotations: READ_ONLY,
     },
-    async ({ query, includeDescription, limit, offset }) => {
-      const words = [...new Set(query.toLowerCase().split(/\s+/))];
-      return success(present(store.search(words, { limit, offset }), includeDescription));
-    },
+    async ({ query, includeDescription, limit, offset }) =>
+      attempt(async () => {
+        const notice = await github?.refresh();
+        const words = [...new Set(query.toLowerCase().split(/\s+/))];
+        return success(present(store.search(words, { limit, offset }), includeDescription, notice));
+      }),
   );
 
   registerAppTool(
@@ -207,7 +229,10 @@ export function createServer(store: TicketStore, desk: ApprovalDesk): McpServer 
       attempt(() =>
         requestApproval(server, ctx, desk, [{ kind: "classify", tickets }], ([before = []]) => ({
           kind: "classify",
-          items: zip(before, tickets).map(([ticket, proposed]) => ({ ticket, proposed })),
+          items: zip(before.map(shorten), tickets).map(([ticket, proposed]) => ({
+            ticket,
+            proposed,
+          })),
         })),
       ),
   );
@@ -299,7 +324,7 @@ export function createServer(store: TicketStore, desk: ApprovalDesk): McpServer 
           desk.reject(token);
           return text(REJECTED);
         }
-        return text(summarize(desk.approve(token, "the review panel", tickets)));
+        return text(summarize(desk.approve(token, "the review panel", tickets), desk.reach));
       }),
   );
 
@@ -325,9 +350,19 @@ function detail(store: TicketStore, id: number) {
 }
 
 /** Leaves descriptions out unless asked for, to keep long lists light for the assistant. */
-function present({ total, tickets }: TicketPage, includeDescription: boolean) {
-  if (includeDescription) return { total, tickets };
-  return { total, tickets: tickets.map(withoutDescription) };
+function present({ total, tickets }: TicketPage, includeDescription: boolean, notice?: string) {
+  return {
+    total,
+    tickets: tickets.map(includeDescription ? shorten : withoutDescription),
+    ...(notice && { notice }),
+  };
+}
+
+/** GitHub issues can be very long, and a list or a panel holds many of them. */
+function shorten(ticket: Ticket): Ticket {
+  if (ticket.description.length <= MAX_LISTED_DESCRIPTION) return ticket;
+  const start = ticket.description.slice(0, MAX_LISTED_DESCRIPTION);
+  return { ...ticket, description: `${start}… [shortened: see the full ticket]` };
 }
 
 function withoutDescription({ description: _, ...ticket }: Ticket): Omit<Ticket, "description"> {
@@ -361,5 +396,5 @@ function zip<A, B>(first: A[], second: B[]): [A, B][] {
 
 function asPair([duplicate, original]: Ticket[]) {
   if (!duplicate || !original) throw new Error("Expected a duplicate and its original");
-  return { duplicate, original };
+  return { duplicate: shorten(duplicate), original: shorten(original) };
 }

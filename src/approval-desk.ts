@@ -23,7 +23,11 @@ const MAX_PENDING = 1000;
 export class ApprovalDesk {
   private readonly pending = new Map<string, Proposal>();
 
-  constructor(private readonly store: TicketStore) {}
+  /** `reach` tells the user how far an approved change goes, when that is not obvious. */
+  constructor(
+    private readonly store: TicketStore,
+    readonly reach = "",
+  ) {}
 
   /** Registers a change if the rules allow it. Nothing is modified. */
   submit(change: Change): { token: string; before: Ticket[] } {

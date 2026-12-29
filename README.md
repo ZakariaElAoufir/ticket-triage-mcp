@@ -11,7 +11,8 @@ spot duplicates, with a human approving every change.
 - **Duplicates are found by meaning.** In [one measured run](#measure-duplicate-detection), Claude
   Opus 5.6 found all 15 hidden duplicates among 100 sample tickets, with no false alarm.
 
-It comes with 100 fictional tickets, so you can try it without an account or any real data.
+It works on the open issues of a GitHub repository, or on 100 fictional tickets to try it without an
+account.
 
 ## Run it
 
@@ -38,6 +39,32 @@ Then add the server to your MCP client's configuration, using the absolute path 
 ```
 
 Restart the client, then ask your assistant to "show me the network tickets".
+
+## Use your GitHub issues
+
+Without settings, the server uses the sample tickets. To triage a repository, add an `env` block next
+to `args`:
+
+```json
+"env": {
+  "TICKET_GITHUB_REPO": "owner/name",
+  "TICKET_GITHUB_TOKEN": "only for a private repository"
+}
+```
+
+For a private repository, create a
+[fine-grained token](https://github.com/settings/personal-access-tokens) limited to that repository,
+with read-only access to its issues. A public repository needs no token, but GitHub then allows only
+60 requests an hour.
+
+- **Nothing is written to GitHub.** Approved classifications and merges are saved on your computer.
+- **The list stays up to date.** Changes made on GitHub are read at most once a minute.
+- **Issues are copied** to a local file named after the repository. The ones the assistant reads are
+  also sent to the AI model you use.
+- **The first load stops at 1,000 items**, newest first, pull requests included. The assistant is told
+  when some are missing.
+- **Hidden text is removed**, such as HTML comments, because it could give the assistant orders that
+  you would not see on GitHub.
 
 ## Nothing changes without your approval
 
@@ -84,7 +111,7 @@ The expected answers are in [eval/answer-key.json](eval/answer-key.json). The se
 that file, so the assistant cannot get the answers through it. An assistant that can also browse
 this folder could, so measure in a client without file access.
 
-Tickets are stored in a local SQLite file, `tickets.db`, at the root of the project. Set
+The sample tickets are stored in a local SQLite file, `tickets.db`, at the root of the project. Set
 `TICKET_DB_PATH` to store it elsewhere, and run `npm run db:reset` to discard all changes and
 restore the sample tickets.
 

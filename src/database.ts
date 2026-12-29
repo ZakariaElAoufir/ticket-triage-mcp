@@ -4,9 +4,8 @@ import { fileURLToPath } from "node:url";
 import * as z from "zod/v4";
 import { ACTIONS, CATEGORIES, PRIORITIES, STATUSES } from "./vocabulary.js";
 
-const DEFAULT_PATH = fileURLToPath(new URL("../tickets.db", import.meta.url));
 const SAMPLE_TICKETS = new URL("../data/tickets.json", import.meta.url);
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const HOUR_MS = 3_600_000;
 
 const sampleTicketsSchema = z.array(
@@ -34,10 +33,20 @@ const TICKETS_TABLE = `
     category TEXT CHECK (category IN (${sqlList(CATEGORIES)})),
     priority TEXT CHECK (priority IN (${sqlList(PRIORITIES)})),
     duplicate_of INTEGER REFERENCES tickets (id),
+    closed_at TEXT,
     -- A merged ticket always points to its original, and only a merged ticket does.
     CHECK ((status = 'merged') = (duplicate_of IS NOT NULL)),
     CHECK (duplicate_of <> id),
     CHECK (status <> 'triaged' OR (category IS NOT NULL AND priority IS NOT NULL))
+  ) STRICT;
+`;
+
+// One row when the tickets are a copy of GitHub issues, none for the sample tickets.
+const SYNC_TABLE = `
+  CREATE TABLE sync (
+    repository TEXT NOT NULL,
+    synced_at TEXT,
+    partial INTEGER NOT NULL DEFAULT 0
   ) STRICT;
 `;
 
@@ -96,13 +105,17 @@ function schemaVersion(db: DatabaseSync): number {
   return Number(db.prepare("PRAGMA user_version").get()?.user_version);
 }
 
-function createAndSeed(db: DatabaseSync): void {
+function createTables(db: DatabaseSync): void {
+  db.exec(TICKETS_TABLE);
+  db.exec(HISTORY_TABLE);
+  db.exec(SYNC_TABLE);
+}
+
+function seed(db: DatabaseSync): void {
   const tickets = sampleTicketsSchema.parse(JSON.parse(readFileSync(SAMPLE_TICKETS, "utf8")));
   // Dates are relative to now, so "this week" always means something in a demo.
   const now = Date.now();
 
-  db.exec(TICKETS_TABLE);
-  db.exec(HISTORY_TABLE);
   const insert = db.prepare(`
     INSERT INTO tickets (id, title, description, requester, created_at, status, category, priority)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -122,25 +135,48 @@ function createAndSeed(db: DatabaseSync): void {
 }
 
 /** Creates the database, or upgrades one made by an earlier version without losing its data. */
-function prepareSchema(db: DatabaseSync): void {
+function prepareSchema(db: DatabaseSync, repository: string | undefined): void {
   const version = schemaVersion(db);
-  if (version === 0) createAndSeed(db);
-  else if (version === 1) db.exec(HISTORY_TABLE);
-  else if (version === 2) db.exec(UPGRADE_FROM_2);
-  else return;
+  if (version >= SCHEMA_VERSION) return;
+  if (version === 0) {
+    createTables(db);
+    if (repository) db.prepare("INSERT INTO sync (repository) VALUES (?)").run(repository);
+    else seed(db);
+  } else {
+    if (version === 1) db.exec(HISTORY_TABLE);
+    if (version === 2) db.exec(UPGRADE_FROM_2);
+    db.exec("ALTER TABLE tickets ADD COLUMN closed_at TEXT;");
+    db.exec(SYNC_TABLE);
+  }
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
-/** Opens the ticket database, filling it with the sample tickets the first time. */
-export function openDatabase(path = process.env.TICKET_DB_PATH || DEFAULT_PATH): DatabaseSync {
+/** Each repository has its own file, so its tickets never mix with others. */
+function defaultPath(repository: string | undefined): string {
+  const name = repository ? `github-${repository.toLowerCase().replace("/", "@")}` : "tickets";
+  return fileURLToPath(new URL(`../${name}.db`, import.meta.url));
+}
+
+/**
+ * Opens the ticket database. The first time, it is filled with the sample tickets, or left empty to
+ * receive the issues of a GitHub repository.
+ */
+export function openDatabase(path = process.env.TICKET_DB_PATH, repository?: string): DatabaseSync {
+  path ||= defaultPath(repository);
   const db = new DatabaseSync(path, { timeout: 5000 });
   try {
     if (schemaVersion(db) < SCHEMA_VERSION) {
       // The version is read again under the lock: another server may have just done the work.
-      transaction(db, () => prepareSchema(db));
+      transaction(db, () => prepareSchema(db, repository));
     }
     if (schemaVersion(db) !== SCHEMA_VERSION) {
       throw new Error(`Unsupported ticket database version in ${path}`);
+    }
+    const content = db.prepare("SELECT repository FROM sync").get()?.repository;
+    if (String(content).toLowerCase() !== String(repository).toLowerCase()) {
+      throw new Error(
+        `${path} holds ${content ? `the issues of ${content}` : "the sample tickets"}`,
+      );
     }
     return db;
   } catch (error) {
@@ -152,7 +188,8 @@ export function openDatabase(path = process.env.TICKET_DB_PATH || DEFAULT_PATH):
 /** Discards every change and restores the sample tickets. */
 export function resetDatabase(db: DatabaseSync): void {
   transaction(db, () => {
-    db.exec("DROP TABLE history; DROP TABLE tickets;");
-    createAndSeed(db);
+    db.exec("DROP TABLE history; DROP TABLE tickets; DROP TABLE sync;");
+    createTables(db);
+    seed(db);
   });
 }

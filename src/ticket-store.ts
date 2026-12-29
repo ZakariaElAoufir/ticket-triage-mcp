@@ -14,9 +14,16 @@ export const ticketSchema = z.object({
   category: z.enum(CATEGORIES).nullable(),
   priority: z.enum(PRIORITIES).nullable(),
   duplicateOf: z.int().nullable(),
+  closedAt: z.string().nullable(),
 });
 
 export type Ticket = z.infer<typeof ticketSchema>;
+
+/** What GitHub knows about a ticket. The rest is decided here. */
+export type SyncedTicket = Pick<
+  Ticket,
+  "id" | "title" | "description" | "requester" | "createdAt" | "closedAt"
+>;
 
 export const historyEntrySchema = z.object({
   action: z.enum(ACTIONS),
@@ -75,7 +82,7 @@ export interface TicketPage {
 }
 
 const COLUMNS = `id, title, description, requester, created_at AS createdAt, status, category,
-  priority, duplicate_of AS duplicateOf`;
+  priority, duplicate_of AS duplicateOf, closed_at AS closedAt`;
 
 // How the original ticket records a merge or its undoing. The duplicate has its own entry.
 const RECEIVED = "received duplicate ticket";
@@ -92,9 +99,9 @@ const LATEST_CHANGE = `SELECT id FROM history
 export class TicketStore {
   constructor(private readonly db: DatabaseSync) {}
 
-  /** Newest first. */
+  /** Open tickets, newest first. */
   list(filter: TicketFilter, page: Page): TicketPage {
-    const conditions: string[] = [];
+    const conditions = ["closed_at IS NULL"];
     const values: string[] = [];
     const add = (condition: string, value: string | null | undefined) => {
       if (value == null) return;
@@ -110,8 +117,7 @@ export class TicketStore {
       filter.createdSince === undefined ? undefined : new Date(filter.createdSince).toISOString(),
     );
 
-    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-    return this.page(where, "created_at DESC, id DESC", values, page);
+    return this.page(`WHERE ${conditions.join(" AND ")}`, "created_at DESC, id DESC", values, page);
   }
 
   get(id: number): Ticket | undefined {
@@ -161,6 +167,30 @@ export class TicketStore {
     };
   }
 
+  syncState(): { syncedAt: string | null; partial: boolean } {
+    const row = this.db.prepare("SELECT synced_at AS syncedAt, partial FROM sync").get();
+    return { syncedAt: (row?.syncedAt as string | null) ?? null, partial: row?.partial === 1 };
+  }
+
+  /** Updates the copy of the GitHub issues. Classifications, merges and history stay as they are. */
+  sync(tickets: SyncedTicket[], syncedAt: string, partial: boolean): void {
+    transaction(this.db, () => {
+      const known = this.db.prepare("SELECT 1 FROM tickets WHERE id = ?");
+      const save = this.db.prepare(`
+        INSERT INTO tickets (id, title, description, requester, created_at, closed_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET title = excluded.title, description = excluded.description,
+          requester = excluded.requester, closed_at = excluded.closed_at
+      `);
+      for (const { id, title, description, requester, createdAt, closedAt } of tickets) {
+        // An issue closed before it was ever loaded needs no triage.
+        if (closedAt !== null && !known.get(id)) continue;
+        save.run(id, title, description, requester, createdAt, closedAt);
+      }
+      this.db.prepare("UPDATE sync SET synced_at = ?, partial = ?").run(syncedAt, Number(partial));
+    });
+  }
+
   /** Checks that a change is allowed, without making it. Returns the tickets it involves. */
   preview(change: Change): Ticket[] {
     const before = this.involved(change);
@@ -188,7 +218,7 @@ export class TicketStore {
     });
   }
 
-  /** Tickets containing at least one of the words, those containing the most words first. */
+  /** Open tickets containing at least one of the words, those containing the most words first. */
   search(words: string[], page: Page): TicketPage {
     if (words.length === 0) return { total: 0, tickets: [] };
     // instr() rather than LIKE, so "%" and "_" in a search are ordinary characters.
@@ -196,7 +226,7 @@ export class TicketStore {
       .map(() => "(instr(lower(title || ' ' || description), lower(?)) > 0)")
       .join(" + ");
     return this.page(
-      `WHERE (${matches}) > 0`,
+      `WHERE closed_at IS NULL AND (${matches}) > 0`,
       `(${matches}) DESC, created_at DESC, id DESC`,
       words,
       page,
@@ -207,6 +237,12 @@ export class TicketStore {
   require(id: number): Ticket {
     const ticket = this.get(id);
     if (!ticket) throw new TicketError(`Ticket ${id} does not exist.`);
+    return ticket;
+  }
+
+  private requireOpen(id: number): Ticket {
+    const ticket = this.require(id);
+    if (ticket.closedAt !== null) throw new TicketError(`Ticket ${id} is closed on GitHub.`);
     return ticket;
   }
 
@@ -249,7 +285,7 @@ export class TicketStore {
 
   private classify(classifications: Classification[], approvedIn: string): void {
     for (const { id, category, priority } of classifications) {
-      const ticket = this.require(id);
+      const ticket = this.requireOpen(id);
       if (ticket.duplicateOf !== null) {
         throw new TicketError(
           `Ticket ${id} is merged into ticket ${ticket.duplicateOf}. Classify that one instead.`,
@@ -272,8 +308,8 @@ export class TicketStore {
     if (duplicateId === originalId) {
       throw new TicketError("A ticket cannot be merged into itself.");
     }
-    const duplicate = this.require(duplicateId);
-    const original = this.require(originalId);
+    const duplicate = this.requireOpen(duplicateId);
+    const original = this.requireOpen(originalId);
     if (duplicate.duplicateOf !== null) {
       throw new TicketError(
         `Ticket ${duplicateId} is already merged into ticket ${duplicate.duplicateOf}.`,
