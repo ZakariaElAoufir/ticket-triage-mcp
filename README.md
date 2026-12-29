@@ -1,21 +1,17 @@
 # ticket-triage-mcp
 
-An [MCP](https://modelcontextprotocol.io) server that will let any compatible AI assistant triage
-support tickets and spot duplicates, with a human approving every merge.
+An [MCP](https://modelcontextprotocol.io) server that lets an AI assistant triage support tickets and
+spot duplicates, with a human approving every change.
 
-> **Status: early development.** An assistant can read the sample tickets and propose
-> changes, which you approve in the chat.
+![The assistant proposes pairs of duplicate tickets, and the user clicks Merge or Ignore for each](docs/demo.gif)
 
-## Roadmap
+- **The assistant proposes, you decide.** It has no tool that changes a ticket by itself.
+- **The review happens in the chat**, in a panel where you can correct or refuse each proposal.
+- **Every change is recorded** and can be undone.
+- **Duplicates are found by meaning.** In [one measured run](#measure-duplicate-detection), Claude
+  Opus 5.6 found all 15 hidden duplicates among 100 sample tickets, with no false alarm.
 
-- [x] Project foundation: server, tests, CI
-- [x] Sample tickets with known hidden duplicates
-- [x] Read tools: list, read and search tickets
-- [x] Action tools: classify and merge, with a history
-- [x] Review UI inside the chat (MCP App)
-- [x] Measured duplicate detection score
-- [ ] Demo
-- [ ] GitHub Issues as a ticket source
+> **Status:** it works on the sample tickets included here. Connecting it to GitHub Issues is next.
 
 ## Run it
 
@@ -113,6 +109,17 @@ server's ticket tools to read the data.
 
 This is a single run on 100 fictional tickets written with AI assistance. Real tickets are messier, so
 do not expect a perfect score on them.
+
+## Roadmap
+
+- [x] Project foundation: server, tests, CI
+- [x] Sample tickets with known hidden duplicates
+- [x] Read tools: list, read and search tickets
+- [x] Action tools: classify and merge, with a history
+- [x] Review UI inside the chat (MCP App)
+- [x] Measured duplicate detection score
+- [x] Demo
+- [ ] GitHub Issues as a ticket source
 
 ## Develop
 
