@@ -68,10 +68,10 @@ with read-only access to its issues. A public repository needs no token, but Git
 
 ## Choose your categories
 
-| Tickets        | Default categories                                             |
-| -------------- | -------------------------------------------------------------- |
+| Tickets        | Default categories                                            |
+| -------------- | ------------------------------------------------------------- |
 | Sample tickets | `access`, `email`, `hardware`, `network`, `software`, `other` |
-| GitHub issues  | `bug`, `enhancement`, `documentation`, `question`, `other`     |
+| GitHub issues  | `bug`, `enhancement`, `documentation`, `question`, `other`    |
 
 To use your own, add them to the same `env` block, separated by commas:
 

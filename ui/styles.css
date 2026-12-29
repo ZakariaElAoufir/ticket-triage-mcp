@@ -148,16 +148,7 @@ input[type="checkbox"] {
   margin: 3px 0 0;
 }
 
-/* A category can have a long name. */
-li > select {
-  max-width: 180px;
-}
-
 @media (max-width: 520px) {
-  li > select {
-    max-width: none;
-  }
-
   li {
     grid-template-columns: 1fr 1fr;
   }
@@ -183,6 +174,13 @@ select {
   background: light-dark(#fff, #1f1e1c);
   border: 1px solid var(--line);
   border-radius: var(--border-radius-md, 8px);
+}
+
+/* A category can have a long name. */
+@media (min-width: 521px) {
+  li > select {
+    max-width: 180px;
+  }
 }
 
 button {
