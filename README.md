@@ -54,18 +54,19 @@ The assistant can read tickets freely, but it can only **propose** changes. You 
 | Neither                      | You cannot: tickets are read-only                                  |
 
 Classifications are approved as one list, merges one pair at a time. Every change is recorded in the
-ticket's history, and a merge can be undone.
+ticket's history, and a merge can be undone. Ask "show me the history" to see all changes at once.
 
 | Tool                     | What it does                                                 |
 | ------------------------ | ------------------------------------------------------------ |
 | `list_tickets`           | List tickets, filtered by status, category, priority or date |
 | `get_ticket`             | Read one ticket in full, with its history                    |
 | `search_tickets`         | Find tickets containing given words                          |
+| `list_history`           | Show all recent changes, in a panel when supported           |
 | `propose_classification` | Propose categories and priorities                            |
 | `propose_merges`         | Propose merging duplicates into their originals              |
 | `propose_unmerge`        | Propose undoing a merge                                      |
 
-A seventh tool, `resolve_proposal`, applies your decision. It is reserved for the review panel and
+One more tool, `resolve_proposal`, applies your decision. It is reserved for the review panel and
 needs a single-use token that the assistant never receives.
 
 **What this relies on:** the client must keep that token away from the assistant and pass on your real

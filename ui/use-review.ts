@@ -1,7 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
 import { useRef, useState } from "react";
-import type { ProposalView } from "../src/proposal-view.js";
+import type { PanelView } from "../src/proposal-view.js";
 import type { Classification } from "../src/ticket-store.js";
 import { RESOLVE_TOOL, TOKENS_META_KEY } from "../src/vocabulary.js";
 
@@ -24,7 +24,7 @@ export type Decide = (
   tickets?: Classification[],
 ) => Promise<Outcome>;
 
-/** Connects to the host, receives the proposal, and sends the user's decisions. */
+/** Connects to the host, receives what to display, and sends the user's decisions. */
 export function useReview() {
   const [result, setResult] = useState<CallToolResult>();
   const decisions = useRef<string[]>([]);
@@ -65,7 +65,7 @@ export function useReview() {
   return {
     connectionFailed: error !== null,
     problem: result?.isError ? textOf(result) : undefined,
-    view: result?.structuredContent as ProposalView | undefined,
+    view: result?.structuredContent as PanelView | undefined,
     tokens: Array.isArray(tokens) ? (tokens as string[]) : [],
     decide,
   };

@@ -89,6 +89,32 @@ describe("changing tickets", () => {
     });
   });
 
+  describe("activity", () => {
+    const all = { limit: 100, offset: 0 };
+
+    it("lists each approved change once, newest first", () => {
+      classify([network(41)]);
+      merge(47, 41);
+      unmerge(47);
+      const { total, entries } = store.activity(undefined, all);
+      expect(total).toBe(3);
+      expect(entries.map(({ ticketId, action }) => [ticketId, action])).toEqual([
+        [47, "unmerged"],
+        [47, "merged"],
+        [41, "classified"],
+      ]);
+      expect(entries[2]?.title).toBe("VPN disconnects every 10 minutes");
+    });
+
+    it("pages through changes and filters them by date", () => {
+      classify([network(41), network(47), network(75)]);
+      const { total, entries } = store.activity(undefined, { limit: 1, offset: 1 });
+      expect([total, entries.map(({ ticketId }) => ticketId)]).toEqual([3, [47]]);
+      expect(store.activity("2020-01-01T00:00:00+01:00", all).total).toBe(3);
+      expect(store.activity("2999-01-01T00:00:00Z", all)).toEqual({ total: 0, entries: [] });
+    });
+  });
+
   it("previews a change without making it", () => {
     const before = store.preview({ kind: "merge", duplicateId: 47, originalId: 41 });
     expect(before.map((ticket) => ticket.id)).toEqual([47, 41]);

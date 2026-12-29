@@ -26,6 +26,14 @@ export const historyEntrySchema = z.object({
 
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;
 
+/** One change as the user approved it: a merge is one activity, though both tickets record it. */
+export const activitySchema = historyEntrySchema.extend({ ticketId: z.int(), title: z.string() });
+
+export interface ActivityPage {
+  total: number;
+  entries: z.infer<typeof activitySchema>[];
+}
+
 export const classificationSchema = z.object({
   id: z.int().positive().describe("Ticket number."),
   category: z.enum(CATEGORIES),
@@ -61,6 +69,10 @@ export interface TicketPage {
 
 const COLUMNS = `id, title, description, requester, created_at AS createdAt, status, category,
   priority, duplicate_of AS duplicateOf`;
+
+// How the original ticket records a merge or its undoing. The duplicate has its own entry.
+const RECEIVED = "received duplicate ticket";
+const RELEASED = "released ticket";
 
 /** The tickets and the rules for changing them. All SQL about tickets lives here. */
 export class TicketStore {
@@ -109,6 +121,24 @@ export class TicketStore {
       )
       .all(id);
     return z.array(historyEntrySchema).parse(rows);
+  }
+
+  /** Changes made to all tickets, newest first. */
+  activity(since: string | undefined, { limit, offset }: Page): ActivityPage {
+    const from = `FROM history JOIN tickets ON tickets.id = history.ticket_id
+      WHERE detail NOT LIKE '${RECEIVED} %' AND detail NOT LIKE '${RELEASED} %'
+        AND history.created_at >= ?`;
+    const start = since === undefined ? "" : new Date(since).toISOString();
+    const rows = this.db
+      .prepare(
+        `SELECT ticket_id AS ticketId, title, action, detail, history.created_at AS createdAt
+         ${from} ORDER BY history.id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(start, limit, offset);
+    return {
+      total: Number(this.db.prepare(`SELECT count(*) AS total ${from}`).get(start)?.total),
+      entries: z.array(activitySchema).parse(rows),
+    };
   }
 
   /** Checks that a change is allowed, without making it. Returns the tickets it involves. */
@@ -234,7 +264,7 @@ export class TicketStore {
       .prepare("UPDATE tickets SET status = 'merged', duplicate_of = ? WHERE id = ?")
       .run(originalId, duplicateId);
     this.record(duplicateId, "merged", `merged into ticket ${originalId}`, approvedIn);
-    this.record(originalId, "merged", `received duplicate ticket ${duplicateId}`, approvedIn);
+    this.record(originalId, "merged", `${RECEIVED} ${duplicateId}`, approvedIn);
   }
 
   /** Makes a merged ticket independent again, with the classification it had. */
@@ -246,7 +276,7 @@ export class TicketStore {
       .prepare("UPDATE tickets SET status = ?, duplicate_of = NULL WHERE id = ?")
       .run(ticket.category ? "triaged" : "new", id);
     this.record(id, "unmerged", `separated from ticket ${ticket.duplicateOf}`, approvedIn);
-    this.record(ticket.duplicateOf, "unmerged", `released ticket ${id}`, approvedIn);
+    this.record(ticket.duplicateOf, "unmerged", `${RELEASED} ${id}`, approvedIn);
   }
 
   private record(

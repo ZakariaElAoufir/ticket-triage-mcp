@@ -55,6 +55,7 @@ describe.each(["auto", "legacy"] as const)("built server over stdio (%s client)"
       "list_tickets",
       "get_ticket",
       "search_tickets",
+      "list_history",
       "propose_classification",
       "propose_merges",
       "propose_unmerge",
@@ -140,12 +141,21 @@ describe.each(["auto", "legacy"] as const)("built server over stdio (%s client)"
     });
   });
 
+  it("list_history starts empty", async () => {
+    expect((await call("list_history")).structuredContent).toEqual({
+      kind: "history",
+      total: 0,
+      entries: [],
+    });
+  });
+
   it.each([
     ["list_tickets", { status: "banana" }],
     ["list_tickets", { limit: 1000 }],
     ["list_tickets", { createdSince: "yesterday" }],
     ["get_ticket", { id: "abc" }],
     ["search_tickets", { query: "   " }],
+    ["list_history", { since: "yesterday" }],
     ["propose_classification", { tickets: [] }],
     ["propose_classification", { tickets: [{ id: 41, category: "vpn", priority: "high" }] }],
     [

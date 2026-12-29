@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import type { ProposalView } from "../src/proposal-view.js";
 import type { Classification, Ticket } from "../src/ticket-store.js";
 import { CATEGORIES, PRIORITIES } from "../src/vocabulary.js";
+import { HistoryList } from "./history-list.js";
 import { type Decide, type Outcome, useReview } from "./use-review.js";
 
 export function ReviewPanel() {
@@ -9,7 +10,8 @@ export function ReviewPanel() {
 
   if (connectionFailed) return <p>This panel could not connect. Ask the assistant to try again.</p>;
   if (problem) return <p>{problem}</p>;
-  if (!view) return <p className="muted">Loading the proposal…</p>;
+  if (!view) return <p className="muted">Loading…</p>;
+  if (view.kind === "history") return <HistoryList {...view} />;
   if (tokens.length === 0) {
     return <p>This proposal can no longer be approved. Ask the assistant to propose it again.</p>;
   }
