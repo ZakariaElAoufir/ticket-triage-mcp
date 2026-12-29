@@ -1,8 +1,16 @@
 import { useState } from "react";
 import type { ActivityPage } from "../src/ticket-store.js";
+import { ACTIONS } from "../src/vocabulary.js";
+import {
+  type Entry,
+  filterHistory,
+  groupByDay,
+  type HistoryFilter,
+  LAST_7_DAYS,
+} from "./history-filter.js";
 import type { Decide, Outcome } from "./use-review.js";
 
-type Entry = ActivityPage["entries"][number];
+const PAGE_SIZE = 10;
 
 interface HistoryListProps extends ActivityPage {
   /** One per entry, empty when it cannot be undone. */
@@ -11,15 +19,21 @@ interface HistoryListProps extends ActivityPage {
 }
 
 export function HistoryList({ total, entries, tokens, decide }: HistoryListProps) {
-  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<HistoryFilter>({ search: "", action: "", day: "" });
+  const [page, setPage] = useState(0);
   if (entries.length === 0) return <p>No changes to show.</p>;
 
-  const words = search.toLowerCase().split(/\s+/);
-  const matches = (entry: Entry) => {
-    const text = `#${entry.ticketId} ${entry.title} ${entry.action} ${entry.detail}`.toLowerCase();
-    return words.every((word) => text.includes(word));
+  const update = (change: Partial<HistoryFilter>) => {
+    setFilter({ ...filter, ...change });
+    setPage(0);
   };
-  const found = entries.filter(matches).length;
+
+  const found = filterHistory(entries, filter);
+  const pageCount = Math.max(1, Math.ceil(found.length / PAGE_SIZE));
+  const start = page * PAGE_SIZE;
+  const visible = new Set(found.slice(start, start + PAGE_SIZE));
+  const days = groupByDay(entries);
+  const tokenOf = new Map(entries.map((entry, index) => [entry.id, tokens[index]]));
 
   return (
     <>
@@ -30,40 +44,115 @@ export function HistoryList({ total, entries, tokens, decide }: HistoryListProps
             ? "1 change"
             : `${total} changes`}
       </h1>
-      <label className="search">
-        Search these changes
-        <input
-          type="search"
-          placeholder="#47, printer, merged…"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-      </label>
-      <p className="muted" aria-live="polite">
-        {search.trim() && (found === 0 ? "No match." : `${found} found`)}
-      </p>
-      <ol className="history">
-        {entries.map((entry, index) => (
-          // Hidden rather than removed, so a row keeps the result of its undo.
-          <li key={entry.id} hidden={!matches(entry)}>
-            <span className="action">{entry.action}</span>
-            <span className="change">
-              <strong>
-                #{entry.ticketId} {entry.title}
-              </strong>
-              <span>{entry.detail}</span>
-              <time className="muted" dateTime={entry.createdAt}>
-                {new Date(entry.createdAt).toLocaleString()}
-              </time>
-            </span>
-            {entry.undone ? (
-              <span className="muted">Undone</span>
-            ) : (
-              tokens[index] && <Undo entry={entry} token={tokens[index]} decide={decide} />
-            )}
-          </li>
-        ))}
-      </ol>
+      <div className="filters">
+        <label>
+          Search
+          <input
+            type="search"
+            placeholder="#47, printer…"
+            value={filter.search}
+            onChange={(event) => update({ search: event.target.value })}
+          />
+        </label>
+        <label>
+          Action
+          <select
+            value={filter.action}
+            onChange={(event) => update({ action: event.target.value })}
+          >
+            <option value="">All</option>
+            {ACTIONS.map((action) => (
+              <option key={action} value={action}>
+                {capitalize(action)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Date
+          <select value={filter.day} onChange={(event) => update({ day: event.target.value })}>
+            <option value="">Any day</option>
+            <option value={LAST_7_DAYS}>Last 7 days</option>
+            {days.map(([day, changes]) => (
+              <option key={day} value={day}>
+                {formatDay(day)} ({changes.length})
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {/* Rows are hidden rather than removed, so they keep the result of their undo. */}
+      {days.map(([day, changes]) => (
+        <section
+          key={day}
+          className="day"
+          aria-label={formatDay(day)}
+          hidden={!changes.some((entry) => visible.has(entry))}
+        >
+          <h2>{formatDay(day)}</h2>
+          <ol className="history">
+            {changes.map((entry) => (
+              <li key={entry.id} hidden={!visible.has(entry)}>
+                <HistoryEntry entry={entry} token={tokenOf.get(entry.id)} decide={decide} />
+              </li>
+            ))}
+          </ol>
+        </section>
+      ))}
+      <nav className="pages" aria-label="Pages">
+        <p className="muted" aria-live="polite">
+          {found.length === 0
+            ? "No change matches."
+            : `${start + 1}–${start + visible.size} of ${found.length}`}
+        </p>
+        {pageCount > 1 && (
+          <>
+            <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={page === pageCount - 1}
+              onClick={() => setPage(page + 1)}
+            >
+              Next
+            </button>
+          </>
+        )}
+      </nav>
+    </>
+  );
+}
+
+const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+
+const formatDay = (day: string) =>
+  new Date(day).toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+
+function HistoryEntry(props: { entry: Entry; token: string | undefined; decide: Decide }) {
+  const { entry, token, decide } = props;
+  return (
+    <>
+      <span className="action">{capitalize(entry.action)}</span>
+      <span className="change">
+        <strong>
+          #{entry.ticketId} {entry.title}
+        </strong>
+        <span>{entry.detail}</span>
+        <time className="muted" dateTime={entry.createdAt}>
+          {new Date(entry.createdAt).toLocaleTimeString()}
+        </time>
+      </span>
+      {entry.undone ? (
+        <span className="muted">Undone</span>
+      ) : (
+        token && <Undo entry={entry} token={token} decide={decide} />
+      )}
     </>
   );
 }

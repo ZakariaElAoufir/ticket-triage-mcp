@@ -1,8 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import * as z from "zod/v4";
-import { ACTIONS, transaction } from "./database.js";
-import { CATEGORIES, PRIORITIES, STATUSES } from "./vocabulary.js";
+import { transaction } from "./database.js";
+import { ACTIONS, CATEGORIES, PRIORITIES, STATUSES } from "./vocabulary.js";
 
 export const ticketSchema = z.object({
   id: z.int(),

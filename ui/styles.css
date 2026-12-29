@@ -46,7 +46,7 @@ h2 {
   font-size: 13px;
 }
 
-section + section {
+section:not(.day) + section {
   margin-top: 20px;
   padding-top: 20px;
   border-top: 1px solid var(--line);
@@ -169,10 +169,32 @@ select:disabled {
   display: grid;
 }
 
-.search {
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.filters label {
   display: grid;
+  flex: 1 1 160px;
   gap: 4px;
+}
+
+.day h2 {
   margin-bottom: 8px;
+}
+
+.pages {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.pages p {
+  margin-right: auto;
 }
 
 input[type="search"] {
@@ -196,7 +218,6 @@ input[type="search"] {
 
 .history .action {
   font-weight: 600;
-  text-transform: capitalize;
 }
 
 @media (max-width: 520px) {
@@ -211,4 +232,8 @@ input[type="search"] {
 
 .history li[hidden] {
   display: none;
+}
+
+.day + .day {
+  margin-top: 20px;
 }

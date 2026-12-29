@@ -2,9 +2,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import * as z from "zod/v4";
-import { CATEGORIES, PRIORITIES, STATUSES } from "./vocabulary.js";
-
-export const ACTIONS = ["classified", "merged", "unmerged"] as const;
+import { ACTIONS, CATEGORIES, PRIORITIES, STATUSES } from "./vocabulary.js";
 
 const DEFAULT_PATH = fileURLToPath(new URL("../tickets.db", import.meta.url));
 const SAMPLE_TICKETS = new URL("../data/tickets.json", import.meta.url);

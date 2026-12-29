@@ -153,7 +153,9 @@ export function createServer(store: TicketStore, desk: ApprovalDesk): McpServer 
           .datetime({ offset: true })
           .optional()
           .describe("Only changes made at or after this date, e.g. 2026-01-31T00:00:00Z."),
-        limit: pageInput.limit.describe("Maximum number of changes."),
+        limit: pageInput.limit
+          .default(MAX_PAGE_SIZE)
+          .describe("Maximum number of changes. The panel shows them in pages of its own."),
         offset: pageInput.offset.describe("Number of changes to skip, to read the next page."),
       }),
       outputSchema: z.object({
