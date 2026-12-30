@@ -3,7 +3,7 @@
 An [MCP](https://modelcontextprotocol.io) server that lets an AI assistant triage support tickets and
 spot duplicates, with a human approving every change.
 
-![The assistant proposes pairs of duplicate tickets, and the user clicks Merge or Ignore for each](docs/demo.gif)
+![The assistant proposes a merge, the user clicks Merge then Publish, and the duplicate is closed on GitHub](docs/demo.gif)
 
 - **The assistant proposes, you decide.** It has no tool that changes a ticket by itself.
 - **The review happens in the chat**, in a panel where you can correct or refuse each proposal.
